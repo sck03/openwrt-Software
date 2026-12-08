@@ -9,21 +9,91 @@
       "host": "192.168.18.18",
       "username": "netadmin",
       "password": "REPLACE_PRIVATELY",
-      "host_key": {"type": "ssh-rsa", "base64": "REPLACE_WITH_VERIFIED_PIN"},
-      "domains": ["vpn1.zjbridgegroup.com", "vpn2.zjbridgegroup.com", "oa1.opik.net", "oa2.opik.net"],
+      "host_key": {
+        "type": "ssh-rsa",
+        "base64": "REPLACE_WITH_VERIFIED_PIN"
+      },
+      "domains": [
+        "vpn1.zjbridgegroup.com",
+        "vpn2.zjbridgegroup.com"
+      ],
       "certificate": "/etc/ssl/acme/vpn1.zjbridgegroup.com.crt",
       "fullchain": "/etc/ssl/acme/vpn1.zjbridgegroup.com.fullchain.crt",
-      "private_key": "/etc/ssl/acme/vpn1.zjbridgegroup.com.key"
+      "private_key": "/etc/ssl/acme/vpn1.zjbridgegroup.com.key",
+      "gateway": "UNIT_GW",
+      "vpn_port": 11443,
+      "manage_https": true,
+      "label": "R1 · Cloudflare 主入口",
+      "dns_provider": "dns_cf",
+      "acme_section": "h3c_r1",
+      "acme_config": "/etc/acme/vpn1.zjbridgegroup.com/vpn1.zjbridgegroup.com.conf"
+    },
+    "r1d": {
+      "host": "192.168.18.18",
+      "username": "netadmin",
+      "password": "REPLACE_PRIVATELY",
+      "host_key": {
+        "type": "ssh-rsa",
+        "base64": "REPLACE_WITH_VERIFIED_PIN"
+      },
+      "domains": [
+        "oa1.opik.net",
+        "oa2.opik.net"
+      ],
+      "certificate": "/etc/ssl/acme/oa1.opik.net.crt",
+      "fullchain": "/etc/ssl/acme/oa1.opik.net.fullchain.crt",
+      "private_key": "/etc/ssl/acme/oa1.opik.net.key",
+      "gateway": "UNIT_DYNU",
+      "vpn_port": 11444,
+      "manage_https": false,
+      "label": "R1 · Dynu 备用入口",
+      "dns_provider": "dns_dynu",
+      "acme_section": "h3c_r1_dynu",
+      "acme_config": "/etc/acme/oa1.opik.net/oa1.opik.net.conf"
     },
     "r2": {
       "host": "192.168.18.2",
       "username": "admin",
       "password": "REPLACE_PRIVATELY",
-      "host_key": {"type": "ssh-rsa", "base64": "REPLACE_WITH_VERIFIED_PIN"},
-      "domains": ["vpn3.zjbridgegroup.com", "oa3.opik.net"],
+      "host_key": {
+        "type": "ssh-rsa",
+        "base64": "REPLACE_WITH_VERIFIED_PIN"
+      },
+      "domains": [
+        "vpn3.zjbridgegroup.com"
+      ],
       "certificate": "/etc/ssl/acme/vpn3.zjbridgegroup.com.crt",
       "fullchain": "/etc/ssl/acme/vpn3.zjbridgegroup.com.fullchain.crt",
-      "private_key": "/etc/ssl/acme/vpn3.zjbridgegroup.com.key"
+      "private_key": "/etc/ssl/acme/vpn3.zjbridgegroup.com.key",
+      "gateway": "UNIT_GW",
+      "vpn_port": 11443,
+      "manage_https": true,
+      "label": "R2 · Cloudflare 主入口",
+      "dns_provider": "dns_cf",
+      "acme_section": "h3c_r2",
+      "acme_config": "/etc/acme/vpn3.zjbridgegroup.com/vpn3.zjbridgegroup.com.conf"
+    },
+    "r2d": {
+      "host": "192.168.18.2",
+      "username": "admin",
+      "password": "REPLACE_PRIVATELY",
+      "host_key": {
+        "type": "ssh-rsa",
+        "base64": "REPLACE_WITH_VERIFIED_PIN"
+      },
+      "domains": [
+        "oa3.opik.net"
+      ],
+      "certificate": "/etc/ssl/acme/oa3.opik.net.crt",
+      "fullchain": "/etc/ssl/acme/oa3.opik.net.fullchain.crt",
+      "private_key": "/etc/ssl/acme/oa3.opik.net.key",
+      "gateway": "UNIT_DYNU",
+      "vpn_port": 11444,
+      "manage_https": false,
+      "label": "R2 · Dynu 备用入口",
+      "dns_provider": "dns_dynu",
+      "acme_section": "h3c_r2_dynu",
+      "acme_config": "/etc/acme/oa3.opik.net/oa3.opik.net.conf"
     }
   }
 }

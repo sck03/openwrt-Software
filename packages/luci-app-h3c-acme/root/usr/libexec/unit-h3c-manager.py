@@ -18,6 +18,10 @@ def write(path,data):
 
 def now():return dt.datetime.now(dt.timezone.utc).isoformat()
 
+def target_signature(entry):
+ fields={key:entry.get(key) for key in ('host','domains','gateway','vpn_port','manage_https','certificate','fullchain','private_key')}
+ return hashlib.sha256(json.dumps(fields,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
 def leaf_sha(path):
  raw=Path(path).read_bytes()
  m=re.search(rb'-----BEGIN CERTIFICATE-----\s+(.*?)-----END CERTIFICATE-----',raw,re.S)
@@ -79,7 +83,7 @@ def status():
   runtime=read(RUNTIME/(router+'.json'));audit=read(RUNTIME/(router+'-audit.json'))
   try:sha=leaf_sha(entry['certificate'])
   except (OSError,ValueError):sha=None
-  conf=Path('/etc/acme')/entry['domains'][0]/(entry['domains'][0]+'.conf')
+  conf=Path(entry.get('acme_config',str(Path('/etc/acme')/entry['domains'][0]/(entry['domains'][0]+'.conf'))))
   try:text=conf.read_text()
   except OSError:text=''
   match=re.search(r"(?m)^Le_NextRenewTime='(\d+)'$",text)
@@ -90,14 +94,19 @@ def status():
    end=re.search(r'(?m)^notAfter=(.+)$',proc.stdout);issuer=re.search(r'(?m)^issuer=(.+)$',proc.stdout)
    issued_expires=dt.datetime.strptime(end[1],'%b %d %H:%M:%S %Y %Z').replace(tzinfo=dt.timezone.utc).isoformat() if end else None
   except Exception:issued_expires=None;issuer=None
-  rows.append({'router':router,'host':entry['host'],'domains':entry['domains'],'certificate_sha256':sha,
+  rows.append({'router':router,'label':entry.get('label',router.upper()),'host':entry['host'],'domains':entry['domains'],'certificate_sha256':sha,
+    'gateway':entry.get('gateway','UNIT_GW'),'vpn_port':entry.get('vpn_port',11443),'manage_https':entry.get('manage_https',True),'dns_provider':entry.get('dns_provider','dns_cf'),
     'issued_at':issued[1] if issued else None,'issued_expires':issued_expires,'issuer':issuer[1] if issuer else None,
     'deployed_sha256':deployed.get('sha256'),'state':stored.get('state','not-deployed'),
     'requires_review':stored.get('requires_review',False),'expires':deployed.get('expires'),
-    'deployed_at':deployed.get('updated_at'),'next_renewal':renew,'runtime':runtime,'audit':audit,
+    'deployed_at':deployed.get('updated_at'),'next_renewal':renew,'runtime':runtime,'audit':audit,'acme':read(Path(cfg['state_dir'])/router/'acme.json'),
     'retained_versions':len(list((Path(cfg['state_dir'])/router/'versions').glob('*'))),'archive_retention':runtime.get('archive_retention',{}),'cleanup':stored.get('cleanup',{}),'ca_certificates':stored.get('ca_certificates',[]),
-    'synchronized':bool(sha and sha==deployed.get('sha256') and not stored.get('requires_review'))})
- return {'enabled':cfg.get('deployment_enabled',False),'routers':rows,
+    'synchronized':bool(sha and sha==deployed.get('sha256') and stored.get('target_signature')==target_signature(entry) and not stored.get('requires_review') and not stored.get('cleanup_pending'))})
+ try:
+  hook=Path('/usr/lib/acme/hook').read_text()
+  isolated='lock_file="${ACME_LOCK_FILE:-$state_dir/acme-sh.lock}"' in hook and 'ACME=/usr/libexec/unit-h3c-acme-client.sh' in hook
+ except OSError:isolated=False
+ return {'enabled':cfg.get('deployment_enabled',False),'routers':rows,'isolated_acme_runtime':isolated,
   'schedule':{'acme':'每天 00:00 检查是否到续期时间','retry':'每小时第 17 分钟仅检查本地指纹，待部署时才连接 H3C','audit':'每天 06:23 只读核对在线证书，不导入、不重启、不保存'},
   'busy':busy()}
 
@@ -123,7 +132,7 @@ def run(mode):
     if mode=='pending':
      if not cfg.get('deployment_enabled'):result['state']='paused'
      elif stored.get('requires_review'):result['state']='requires-review'
-     elif sha==stored.get('sha256') and stored.get('state') in ('deployed-and-saved','unchanged') and stored.get('cleanup_version')==1 and not stored.get('cleanup_pending'):
+     elif sha==stored.get('sha256') and stored.get('target_signature')==target_signature(entry) and stored.get('state') in ('deployed-and-saved','unchanged') and stored.get('cleanup_version')==2 and not stored.get('cleanup_pending'):
       result.update(state='unchanged-local-no-ssh-no-save',ssh_connections=0,save_commands=0)
      else:
       args=[sys.executable,WORKER,'--apply','--router',router]
@@ -161,6 +170,36 @@ def launch(mode):
   p=subprocess.Popen([sys.executable,__file__,mode],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
  return {'started':True,'pid':p.pid}
 
+def acme_event():
+ event=os.environ.get('ACTION','');domain=os.environ.get('main_domain','')
+ if event not in ('issued','renewed','issue-failed','renew-failed'):return {'recorded':False}
+ cfg=read(CONFIG);recorded=[]
+ for target,entry in cfg.get('routers',{}).items():
+  if not entry.get('domains') or entry['domains'][0]!=domain:continue
+  state={'event':event,'checked_at':now(),'domain':domain,'success':event in ('issued','renewed')}
+  if not state['success']:state['reason']=acme_failure_reason(target)
+  write(Path(cfg['state_dir'])/target/'acme.json',state);recorded.append(target)
+ return {'recorded':recorded}
+
+def acme_failure_reason(target):
+ # Only emit fixed categories, never provider responses, tokens or log excerpts.
+ if target not in ('r1','r1d','r2','r2d'):return '未知证书目标。'
+ try:
+  with open(RUNTIME/'acme'/target/'last.log','rb') as stream:
+   stream.seek(0,2);size=stream.tell();stream.seek(max(0,size-65536))
+   text=stream.read().decode('utf-8','replace').lower()
+ except OSError:text=''
+ categories=(
+  (r'ratelimited|rate.?limit|too many|quota','服务商或 CA 限额，稍后按计划重试。'),
+  (r'invalid.?client|unauthori[sz]ed|forbidden|invalid.*token|authentication|access denied|invalid.*credentials','DNS API 授权失败，请检查该入口的服务商凭据和权限。'),
+  (r'timeout|timed out|could not resolve|couldn.t connect|connection refused|cannot init api','DNS 或 CA 网络连接失败，请检查解析和出站连接。'),
+  (r'no txt|incorrect txt|nxdomain|dns problem|invalid domain|error add txt|error adding txt|dns validation|challenge.*invalid','DNS TXT 验证失败，请检查该入口的验证记录及 DNS API 权限。'),
+  (r'caa','域名 CAA 策略未允许当前 CA。'),
+ )
+ for pattern,reason in categories:
+  if re.search(pattern,text):return reason+' 现有证书继续保留。'
+ return 'ACME 签发或续期失败；现有证书继续保留。请在系统日志中筛选 acme-acmesh 查看原因。'
+
 if __name__=='__main__':
  os.umask(0o077)
  mode=sys.argv[1]
@@ -168,3 +207,4 @@ if __name__=='__main__':
  if mode=='status':print(json.dumps(status()))
  elif mode=='launch':print(json.dumps(launch(sys.argv[2])))
  elif mode=='enable':print(json.dumps(set_enabled(sys.argv[2]=='1')))
+ elif mode=='acme-event':print(json.dumps(acme_event()))

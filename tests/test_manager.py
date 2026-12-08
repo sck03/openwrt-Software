@@ -52,13 +52,25 @@ class Tests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as td:
    root=Path(td);certificate=root/'cert.pem';certificate.write_text('-----BEGIN CERTIFICATE-----\n'+base64.b64encode(b'offline-fixture').decode()+'\n-----END CERTIFICATE-----\n')
    cfg=root/'routers.json';state=root/'state/r1';state.mkdir(parents=True)
-   stored={'state':'deployed-and-saved','sha256':m.leaf_sha(certificate),'requires_review':False,'cleanup_version':1}
+   entry={'certificate':str(certificate),'password':'fixture','host_key':{'base64':'fixture'}}
+   stored={'state':'deployed-and-saved','sha256':m.leaf_sha(certificate),'target_signature':m.target_signature(entry),'requires_review':False,'cleanup_version':2}
    status=state/'status.json';status.write_text(json.dumps(stored));before=status.read_bytes();modified=status.stat().st_mtime_ns
-   cfg.write_text(json.dumps({'deployment_enabled':True,'state_dir':str(root/'state'),'routers':{'r1':{'certificate':str(certificate),'password':'fixture','host_key':{'base64':'fixture'}}}}))
+   cfg.write_text(json.dumps({'deployment_enabled':True,'state_dir':str(root/'state'),'routers':{'r1':entry}}))
    real_open=open
    def local_open(path,*args,**kw):return real_open(root/'lock' if str(path).startswith('/var/lock') else path,*args,**kw)
    with patch.object(m,'CONFIG',cfg),patch.object(m,'RUNTIME',root/'runtime'),patch('builtins.open',side_effect=local_open),patch.object(m.subprocess,'run') as worker:
     self.assertEqual(m.run('pending'),0);worker.assert_not_called()
    self.assertEqual(status.read_bytes(),before);self.assertEqual(status.stat().st_mtime_ns,modified)
    runtime=json.loads((root/'runtime/r1.json').read_text());self.assertEqual(runtime['save_commands'],0);self.assertEqual(runtime['ssh_connections'],0)
+ def test_failed_primary_does_not_skip_backup_or_other_router(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);cert=root/'cert.pem';cert.write_text('-----BEGIN CERTIFICATE-----\n'+base64.b64encode(b'fixture').decode()+'\n-----END CERTIFICATE-----\n')
+   entries={target:{'certificate':str(cert),'password':'fixture','host_key':{'base64':'fixture'}} for target in ('r1','r1d','r2','r2d')}
+   cfg=root/'routers.json';cfg.write_text(json.dumps({'deployment_enabled':True,'state_dir':str(root/'state'),'routers':entries}))
+   real_open=open
+   def local_open(path,*args,**kw):return real_open(root/'lock' if str(path).startswith('/var/lock') else path,*args,**kw)
+   responses=[types.SimpleNamespace(returncode=1,stdout='{}\n',stderr='')]+[types.SimpleNamespace(returncode=0,stdout='{}\n',stderr='') for _ in range(3)]
+   with patch.object(m,'CONFIG',cfg),patch.object(m,'RUNTIME',root/'runtime'),patch('builtins.open',side_effect=local_open),patch.object(m.subprocess,'run',side_effect=responses) as worker:
+    self.assertEqual(m.run('pending'),1)
+    self.assertEqual([call.args[0][-1] for call in worker.call_args_list],['r1','r1d','r2','r2d'])
 if __name__=='__main__':unittest.main(verbosity=2)

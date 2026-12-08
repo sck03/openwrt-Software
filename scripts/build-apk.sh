@@ -12,7 +12,7 @@ for name in luci-app-socat luci-i18n-socat-zh-cn luci-app-h3c-acme; do
  case "$name" in
   luci-app-socat) version=20260322-r1; depends='luci-base socat'; origin=luci-app-socat;;
   luci-i18n-socat-zh-cn) version=20260322-r1; depends='luci-app-socat=20260322-r1'; origin=luci-app-socat;;
-  luci-app-h3c-acme) version=20261208-r6; depends='luci-base luci-app-acme acme-acmesh acme-acmesh-dnsapi python3-light python3-codecs python3-paramiko python3-cryptography python3-six openssl-util'; origin=luci-app-h3c-acme;;
+  luci-app-h3c-acme) version=20261208-r7; depends='luci-base luci-app-acme acme-acmesh acme-acmesh-dnsapi python3-light python3-codecs python3-paramiko python3-cryptography python3-six openssl-util'; origin=luci-app-h3c-acme;;
  esac
  set -- "$APK_BUILDER" mkpkg --compat 3.0.0_pre1 --sign-key "$SIGNING_KEY" \
   --info "name:$name" --info "version:$version" --info arch:noarch \

@@ -3,13 +3,21 @@ set -eu
 umask 077
 mkdir -p /etc/h3c-acme/state
 chmod 700 /etc/h3c-acme /etc/h3c-acme/state
+for target in r1 r1d r2 r2d; do
+ mkdir -p "/etc/acme/accounts/$target"
+ chmod 700 "/etc/acme/accounts/$target"
+done
+mkdir -p /etc/acme/curl
+if [ ! -f /etc/acme/curl/.curlrc ]; then
+ printf 'connect-timeout = 10\nmax-time = 45\nipv4\n' > /etc/acme/curl/.curlrc
+fi
 if [ ! -f /etc/h3c-acme/routers.json ]; then
  cp /etc/h3c-acme/routers.example.json /etc/h3c-acme/routers.json
 fi
 chmod 600 /etc/h3c-acme/routers.json
 python3 - <<'PY'
 import json,pathlib,os
-for router in ('r1','r2'):
+for router in ('r1','r1d','r2','r2d'):
  p=pathlib.Path('/etc/h3c-acme/state')/router
  try:s=json.loads((p/'status.json').read_text())
  except (OSError,ValueError):continue
@@ -26,6 +34,7 @@ if ! cmp -s "$tmp" /etc/crontabs/root; then
  /etc/init.d/cron reload
 fi
 python3 /usr/libexec/unit-h3c-patch-acme-ui.py || logger -t h3c-acme 'ACME view version unsupported: DDNS candidate filtering was not applied'
+python3 /usr/libexec/unit-h3c-patch-acme-runtime.py || logger -t h3c-acme 'ACME hook version unsupported: isolated job lock support was not applied'
 rm -f /tmp/luci-indexcache /tmp/luci-indexcache.json
 /etc/init.d/rpcd reload
 printf '%s\n' 'Installed. Sign in to LuCI again to load the new ACL. Fresh installations remain disabled until private configuration and router acceptance are complete.'

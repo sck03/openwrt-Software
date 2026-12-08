@@ -23,6 +23,5 @@ for name in filter(None, tracked):
         subprocess.run(['node', '--check', str(path)], check=True)
     if path.suffix == '.sh' or data.startswith(b'#!/bin/sh'):
         subprocess.run(['sh', '-n', str(path)], check=True)
-for name in ('test_deployment.py', 'test_manager.py', 'test_cleanup.py'):
-    subprocess.run([sys.executable, str(repo / 'tests' / name)], check=True)
+subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', str(repo / 'tests'), '-v'], check=True)
 print('Source checks and deployment regression tests passed')

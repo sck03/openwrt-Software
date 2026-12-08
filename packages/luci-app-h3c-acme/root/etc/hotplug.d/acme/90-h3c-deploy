@@ -2,6 +2,12 @@
 # No resident process. Published renew/issue events check local fingerprints first.
 # An early event may precede publication; final events and retry cover that case.
 case "$ACTION" in
+  issued|renewed|issue-failed|renew-failed)
+    umask 077
+    /usr/bin/python3 /usr/libexec/unit-h3c-manager.py acme-event
+    ;;
+esac
+case "$ACTION" in
   issued|renewed)
     umask 077
     /usr/bin/python3 /usr/libexec/unit-h3c-manager.py launch pending

@@ -31,6 +31,12 @@ ALLOWED = {
     'r1': ('192.168.18.18', ['vpn1.zjbridgegroup.com', 'vpn2.zjbridgegroup.com', 'oa1.opik.net', 'oa2.opik.net']),
     'r2': ('192.168.18.2', ['vpn3.zjbridgegroup.com', 'oa3.opik.net']),
 }
+TARGETS = {
+    'r1': ('r1', 'UNIT_GW', 11443, True, ['vpn1.zjbridgegroup.com', 'vpn2.zjbridgegroup.com']),
+    'r1d': ('r1', 'UNIT_DYNU', 11444, False, ['oa1.opik.net', 'oa2.opik.net']),
+    'r2': ('r2', 'UNIT_GW', 11443, True, ['vpn3.zjbridgegroup.com']),
+    'r2d': ('r2', 'UNIT_DYNU', 11444, False, ['oa3.opik.net']),
+}
 PROMPT = re.compile(r'(?:^|\n)(?:<[^<>\r\n]{1,110}>|\[[^\[\]\r\n]{1,150}\])\s*$')
 ERROR = re.compile(r'Unrecognized command|Incomplete command|Too many parameters|Wrong parameter|Permission denied|Ambiguous command|Invalid command|Error:|Failed to', re.I)
 PEM = re.compile(rb'-----BEGIN CERTIFICATE-----\s+.*?-----END CERTIFICATE-----', re.S)
@@ -150,9 +156,40 @@ def no_sessions(text):
     return bool(lines) and all(x == 'display sslvpn session' or re.fullmatch(r'<[^<>]+>', x) for x in lines)
 
 
-def bindings(config):
-    match = re.search(r'(?im)^sslvpn gateway UNIT_GW\n((?: .+\n)*)', config)
+def target_gateway(entry=None):
+    return (entry or {}).get('gateway', 'UNIT_GW')
+
+
+def manages_https(entry=None):
+    return (entry or {}).get('manage_https', True)
+
+
+def tls_ports(entry):
+    port = entry.get('vpn_port', 11443)
+    return [443, port] if manages_https(entry) else [port]
+
+
+def target_signature(entry):
+    fields = {key: entry.get(key) for key in ('host', 'domains', 'gateway', 'vpn_port', 'manage_https', 'certificate', 'fullchain', 'private_key')}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def validate_target(target, entry):
+    if 'gateway' not in entry:
+        require(target in ALLOWED and entry['host'] == ALLOWED[target][0] and entry['domains'] == ALLOWED[target][1], 'Unexpected legacy deployment target/domains')
+        return
+    require(target in TARGETS, 'Unknown deployment target')
+    router, gateway, port, web, domains = TARGETS[target]
+    require(entry['host'] == ALLOWED[router][0] and entry['domains'] == domains and
+            entry['gateway'] == gateway and entry.get('vpn_port') == port and
+            entry.get('manage_https') is web, 'Unexpected deployment target/gateway/domains')
+
+
+def bindings(config, entry=None):
+    match = re.search(r'(?im)^sslvpn gateway '+re.escape(target_gateway(entry))+r'\n((?: .+\n)*)', config)
     require(match is not None and re.search(r'^ service enable$', match[1], re.M), 'Expected VPN gateway is not enabled')
+    if entry and 'vpn_port' in entry:
+        require(re.search(r'^ ip address 0\.0\.0\.0 port '+str(entry['vpn_port'])+r'$', match[1], re.M), 'Unexpected VPN listener address/port')
     vpn = re.search(r'^ ssl server-policy (\S+)$', match[1], re.M|re.I)
     web = re.search(r'^ ip https ssl-server-policy (\S+)$', config, re.M|re.I)
     require(re.search(r'^ ip https enable$', config, re.M), 'HTTPS is not enabled')
@@ -167,13 +204,17 @@ def names_for(router, sha):
     return {'domain':f'ua-{router}-{suffix}', 'key':f'uk-{router}-{suffix}', 'vpn':f'ut-{router}-{suffix}', 'web':f'uw-{router}-{suffix}'}
 
 
-def protected_config(config, names):
-    for kind, name in [('pki domain',names['domain']),('ssl server-policy',names['vpn']),('ssl server-policy',names['web'])]:
+def protected_config(config, names, entry=None):
+    owned = [('pki domain',names['domain']),('ssl server-policy',names['vpn'])]
+    if manages_https(entry):
+        owned.append(('ssl server-policy',names['web']))
+    for kind, name in owned:
         config = re.sub(r'(?im)^'+kind+' '+re.escape(name)+r'\n(?: .+\n)*#\n', '', config)
-    config = re.sub(r'(?im)^ ip https ssl-server-policy \S+\n', '', config)
+    if manages_https(entry):
+        config = re.sub(r'(?im)^ ip https ssl-server-policy \S+\n', '', config)
     def strip_gateway(m):
         return re.sub(r'(?im)^ ssl server-policy \S+\n','',m[0])
-    return re.sub(r'(?im)^sslvpn gateway UNIT_GW\n(?: .+\n)*',strip_gateway,config)
+    return re.sub(r'(?im)^sslvpn gateway '+re.escape(target_gateway(entry))+r'\n(?: .+\n)*',strip_gateway,config)
 
 
 def tls_fingerprint(host, port, name, ca_file=None):
@@ -191,6 +232,7 @@ def tls_fingerprint(host, port, name, ca_file=None):
 class RouterCLI:
     def __init__(self, entry):
         import paramiko
+        self.entry = entry
         self.client = paramiko.SSHClient()
         key_types = {'ssh-rsa':paramiko.RSAKey,'ssh-ed25519':paramiko.Ed25519Key,'ecdsa-sha2-nistp256':paramiko.ECDSAKey}
         pin = entry['host_key']
@@ -266,7 +308,7 @@ class RouterCLI:
         self.confirmed_remove('undo pki domain '+domain,r'Confirm to delete the CA certificates\?')
 
     def remove_key(self, key):
-        require(re.fullmatch(r'uk-r[12]-[0-9a-f]{16}|unit-r2-vpn-20261207',key), 'Refuse to delete an unowned or default SSH key')
+        require(re.fullmatch(r'uk-r[12]d?-[0-9a-f]{16}|unit-r2-vpn-20261207',key), 'Refuse to delete an unowned or default SSH key')
         self.confirmed_remove('public-key local destroy rsa name '+key,r'Confirm to destroy the key pair\?')
         require(not re.search(r'(?im)^\s*Key name\s*:',self.run('display public-key local rsa public name '+key)), 'Old private key still exists')
 
@@ -313,7 +355,8 @@ class RouterCLI:
 
     def create_policies(self,names):
         self.run('system-view')
-        for name in (names['vpn'],names['web']):
+        policies = [names['vpn']] + ([names['web']] if manages_https(self.entry) else [])
+        for name in policies:
             for cmd in ['ssl server-policy '+name,'pki-domain '+names['domain'],'certificate-chain-sending enable','version ssl3.0 tls1.0 tls1.1 disable','quit']:
                 self.run(cmd)
         self.run('return')
@@ -324,10 +367,13 @@ class RouterCLI:
         text=self.run('return',allow_error=True)
         require(re.search(r'(?:^|\n)<[^<>\r\n]{1,110}>\s*$',text),'Cannot establish user view for binding')
         self.run('system-view')
-        for cmd in ['sslvpn gateway UNIT_GW','undo service enable',
+        for cmd in ['sslvpn gateway '+target_gateway(self.entry),'undo service enable',
                     'ssl server-policy '+policies['vpn'] if policies['vpn'] else 'undo ssl server-policy',
                     'service enable','quit']:
             self.run(cmd)
+        if not manages_https(self.entry):
+            self.run('return')
+            return
         if policies['http']:
             self.run('undo ip http enable')
         self.run('undo ip https enable')
@@ -351,7 +397,7 @@ class RouterCLI:
 
 
 def verify_live(entry,bundle,ca_file):
-    for port in (443,11443):
+    for port in tls_ports(entry):
         for name in entry['domains']:
             require(tls_fingerprint(entry['host'],port,name,ca_file)==bundle['sha256'],'Live TLS certificate differs from the desired certificate')
 
@@ -404,8 +450,8 @@ def cleanup_committed(router, entry, bundle, settings, cli, status):
         before=config_body(cli.run('display current-configuration'))
         require(before==config_body(cli.run('display saved-configuration')),'Unsaved config before cleanup')
         active=names_for(router,bundle['sha256'])
-        live=bindings(before)
-        require(live['vpn']==active['vpn'] and live['web']==active['web'],'Cleanup requires the verified active TLS policies')
+        live=bindings(before,entry)
+        require(live['vpn']==active['vpn'] and (not manages_https(entry) or live['web']==active['web']),'Cleanup requires the verified active TLS policies')
         verify_live(entry,bundle,settings['ca_bundle'])
         plans,retained=cleanup_candidates(before,router,active,settings.get('cleanup_legacy_r2',False))
         result['retained']=retained
@@ -458,13 +504,13 @@ def cleanup_committed(router, entry, bundle, settings, cli, status):
                 for plan in operations:
                     if plan['keep_ca']:require(not cli.export_certificates(plan['names']['domain'],'local'),'Old server certificate still exists')
                 verify_live(entry,bundle,settings['ca_bundle'])
-                require('Operation state: Up' in cli.run('display sslvpn gateway name UNIT_GW'),'VPN gateway changed during cleanup')
+                require('Operation state: Up' in cli.run('display sslvpn gateway name '+target_gateway(entry)),'VPN gateway changed during cleanup')
                 require(ppp==cli.run('display pppoe-client session summary'),'PPPoE changed during cleanup')
                 cli.run('save safely force');result['save_commands']=1
                 require(expected==config_body(cli.run('display saved-configuration')),'Cleanup saved config mismatch')
                 json_write(state_dir/'cleanup-journal.json',{'state':'complete','sha256':bundle['sha256'],'result':result})
         result['state']='clean'
-        status['cleanup_version']=1;status['cleanup_pending']=False;status['requires_review']=False
+        status['cleanup_version']=2;status['cleanup_pending']=False;status['requires_review']=False
     except Exception as exc:
         result.update(state='requires-review' if mutated else 'deferred',error_type=type(exc).__name__)
         if isinstance(exc,GuardError):result['reason']=str(exc)
@@ -479,7 +525,7 @@ def deploy(router, entry, bundle, settings, cli_factory=RouterCLI):
     state_dir = Path(settings['state_dir'])/router
     state_path = state_dir/'status.json'
     names = names_for(router,bundle['sha256'])
-    status = {'router':router,'sha256':bundle['sha256'],'checked_at':timestamp(),'state':'checking','names':names,
+    status = {'router':router,'sha256':bundle['sha256'],'target_signature':target_signature(entry),'gateway':target_gateway(entry),'vpn_port':entry.get('vpn_port',11443),'checked_at':timestamp(),'state':'checking','names':names,
               'ca_certificates':[{'subject':c.subject.rfc4514_string(),'sha256':fingerprint(c),'expires':c.not_valid_after_utc.isoformat()} for c in bundle['chain'][1:]+[bundle['root']]]}
     def record(state):
         status['state']=state
@@ -501,8 +547,8 @@ def deploy(router, entry, bundle, settings, cli_factory=RouterCLI):
         saved = config_body(cli.run('display saved-configuration'))
         require(before==saved,'Existing unsaved device changes; deployment deferred')
         ppp = cli.run('display pppoe-client session summary')
-        old=bindings(before)
-        old_tls={port:tls_fingerprint(entry['host'],port,entry['domains'][0]) for port in (443,11443)}
+        old=bindings(before,entry)
+        old_tls={port:tls_fingerprint(entry['host'],port,entry['domains'][0]) for port in tls_ports(entry)}
         if all(value==bundle['sha256'] for value in old_tls.values()):
             verify_live(entry,bundle,settings['ca_bundle'])
             status['expires']=bundle['leaf'].not_valid_after_utc.isoformat()
@@ -532,7 +578,7 @@ def deploy(router, entry, bundle, settings, cli_factory=RouterCLI):
         require(entry['domains'][0].lower() in info.lower(),'Imported certificate readback is unexpected')
         atomic(backup/'certificate-readback.txt',info)
         staged=config_body(cli.run('display current-configuration'))
-        require(protected_config(before,names)==protected_config(staged,names),'Unexpected change while staging certificate')
+        require(protected_config(before,names,entry)==protected_config(staged,names,entry),'Unexpected change while staging certificate')
         require(ppp==cli.run('display pppoe-client session summary'),'PPPoE changed while staging')
         if not no_sessions(cli.run('display sslvpn session')):
             record('staged-requires-review-active-vpn')
@@ -541,9 +587,9 @@ def deploy(router, entry, bundle, settings, cli_factory=RouterCLI):
         switched=True
         cli.bind({'vpn':names['vpn'],'web':names['web'],'http':old['http']})
         verify_live(entry,bundle,settings['ca_bundle'])
-        require('Operation state: Up' in cli.run('display sslvpn gateway name UNIT_GW'),'VPN gateway is not up')
+        require('Operation state: Up' in cli.run('display sslvpn gateway name '+target_gateway(entry)),'VPN gateway is not up')
         after=config_body(cli.run('display current-configuration'))
-        require(protected_config(before,names)==protected_config(after,names),'Unexpected configuration changed')
+        require(protected_config(before,names,entry)==protected_config(after,names,entry),'Unexpected configuration changed')
         require(ppp==cli.run('display pppoe-client session summary'),'PPPoE session changed')
         record('verified-saving')
         cli.run('save safely force')
@@ -571,7 +617,7 @@ def deploy(router, entry, bundle, settings, cli_factory=RouterCLI):
                 for port,expected in old_tls.items():
                     require(tls_fingerprint(entry['host'],port,entry['domains'][0])==expected,'Rollback TLS mismatch')
                 restored=config_body(cli.run('display current-configuration'))
-                require(protected_config(before,names)==protected_config(restored,names),'Rollback changed protected configuration')
+                require(protected_config(before,names,entry)==protected_config(restored,names,entry),'Rollback changed protected configuration')
                 require(ppp==cli.run('display pppoe-client session summary'),'Rollback PPPoE mismatch')
                 cli.run('save safely force')
                 require(restored==config_body(cli.run('display saved-configuration')),'Rollback saved config mismatch')
@@ -590,7 +636,7 @@ def deploy(router, entry, bundle, settings, cli_factory=RouterCLI):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='/etc/h3c-acme/routers.json')
-    parser.add_argument('--router',choices=['r1','r2','all'],default='all')
+    parser.add_argument('--router',choices=['r1','r1d','r2','r2d','all'],default='all',help='Deployment target; d selects the independent Dynu gateway')
     parser.add_argument('--apply',action='store_true')
     parser.add_argument('--audit',action='store_true',help='Read-only TLS and saved-configuration check')
     args=parser.parse_args()
@@ -613,7 +659,7 @@ def main():
             if args.router not in ('all',router):
                 continue
             try:
-                require(router in ALLOWED and entry['host']==ALLOWED[router][0] and entry['domains']==ALLOWED[router][1],'Unexpected deployment target/domains')
+                validate_target(router,entry)
                 bundle=validate_bundle(entry,settings['ca_bundle'],settings.get('openssl','openssl'))
                 if args.audit:
                     verify_live(entry,bundle,settings['ca_bundle'])
@@ -621,13 +667,13 @@ def main():
                     try:
                         current=config_body(cli.run('display current-configuration'))
                         require(current==config_body(cli.run('display saved-configuration')),'Running and saved configuration differ')
-                        require('Operation state: Up' in cli.run('display sslvpn gateway name UNIT_GW'),'VPN gateway is not up')
+                        require('Operation state: Up' in cli.run('display sslvpn gateway name '+target_gateway(entry)),'VPN gateway is not up')
                         ca_status=[]
                         for domain in re.findall(r'(?m)^pki domain (\S+)$',current):
                             for issuer in cli.export_certificates(domain,'ca'):
                                 ca_status.append({'domain':domain,'subject':issuer.subject.rfc4514_string(),'expires':issuer.not_valid_after_utc.isoformat(),'days_remaining':(issuer.not_valid_after_utc-dt.datetime.now(dt.timezone.utc)).days})
                     finally:cli.close()
-                    result={'router':router,'state':'audit-ok','sha256':bundle['sha256'],'tls_ports':[443,11443],'domains':entry['domains'],'running_equals_saved':True,'save_commands':0,'ca_certificates':ca_status,'ca_warnings':[c for c in ca_status if c['days_remaining']<=45]}
+                    result={'router':router,'state':'audit-ok','sha256':bundle['sha256'],'tls_ports':tls_ports(entry),'gateway':target_gateway(entry),'domains':entry['domains'],'running_equals_saved':True,'save_commands':0,'ca_certificates':ca_status,'ca_warnings':[c for c in ca_status if c['days_remaining']<=45]}
                 elif args.apply:
                     result=deploy(router,entry,bundle,settings)
                     if result.get('cleanup_pending') or result.get('requires_review'):failures.append(router)
