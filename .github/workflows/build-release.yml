@@ -1,0 +1,106 @@
+name: Build and release OpenWrt plugins
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: '发布到 Releases（关闭时只生成 Actions 下载包）'
+        type: boolean
+        default: false
+      release_tag:
+        description: '发布标签，例如 plugins-v20261208-1；只构建时留空'
+        type: string
+        default: ''
+  push:
+    tags: ['plugins-v*']
+  pull_request:
+    paths: ['packages/**', 'scripts/**', 'tests/**', '.github/workflows/**', 'keys/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugins-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate release request
+        id: plan
+        env:
+          REQUEST_PUBLISH: ${{ inputs.publish }}
+          REQUEST_TAG: ${{ inputs.release_tag }}
+        run: |
+          publish=false
+          tag=''
+          if [[ "$GITHUB_REF" == refs/tags/plugins-v* ]]; then
+            publish=true
+            tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$REQUEST_PUBLISH" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Publish from main only'; exit 1; }
+            publish=true
+            tag="$REQUEST_TAG"
+          fi
+          if [[ "$publish" == true ]]; then
+            [[ "$tag" =~ ^plugins-v[0-9][A-Za-z0-9._-]*$ ]] || { echo 'Invalid release tag'; exit 1; }
+          fi
+          printf 'publish=%s\ntag=%s\n' "$publish" "$tag" >> "$GITHUB_OUTPUT"
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential meson ninja-build pkg-config libssl-dev zlib1g-dev libzstd-dev python3-venv
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/check-env"
+          "$RUNNER_TEMP/check-env/bin/pip" install cryptography==48.0.0 paramiko==4.0.0
+          echo "$RUNNER_TEMP/check-env/bin" >> "$GITHUB_PATH"
+      - name: Check source and deployment regression tests
+        run: python3 scripts/check-source.py
+      - name: Build pinned APK tool from source
+        run: sh scripts/bootstrap-apk.sh "$RUNNER_TEMP/apk-tools"
+      - name: Build and verify packages
+        env:
+          APK_SIGNING_KEY_PEM: ${{ github.event_name != 'pull_request' && secrets.APK_SIGNING_KEY_PEM || '' }}
+        run: |
+          APK_BUILDER="$RUNNER_TEMP/apk-tools/apk" OUTPUT_DIR="$RUNNER_TEMP/artifacts" sh scripts/ci-build.sh
+          cat "$RUNNER_TEMP/artifacts/RELEASE-NOTES.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: openwrt-plugins-apk
+          path: ${{ runner.temp }}/artifacts/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+  release:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: openwrt-plugins-apk
+          path: artifacts
+      - name: Verify and publish immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          cd artifacts
+          sha256sum -c SHA256SUMS
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo 'Release already exists; choose a new tag. Existing assets will not be replaced.'
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" ./*.apk ./*.tar.gz ./*.pem BUILD-INFO.json SHA256SUMS \
+            --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes-file RELEASE-NOTES.md

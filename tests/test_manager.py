@@ -10,6 +10,44 @@ if 'fcntl' not in sys.modules:
  except ImportError:sys.modules['fcntl']=types.SimpleNamespace(flock=lambda *a:None,LOCK_EX=1,LOCK_NB=2)
 spec.loader.exec_module(m)
 class Tests(unittest.TestCase):
+ def archive_fixture(self,root):
+  state=root/'state';state.mkdir();certificate='-----BEGIN CERTIFICATE-----\n'+base64.b64encode(b'current-certificate').decode()+'\n-----END CERTIFICATE-----\n'
+  cert=root/'cert.pem';cert.write_text(certificate);sha=m.leaf_sha(cert)
+  for digest in (sha,'a'*64,'b'*64):
+   folder=state/'versions'/digest;folder.mkdir(parents=True)
+   for name in m.ARCHIVE_FILES:(folder/name).write_text(certificate if name=='certificate.pem' else 'private fixture')
+  stored={'state':'deployed-and-saved','sha256':sha,'cleanup':{'state':'clean'}}
+  (state/'last-deployed.json').write_text(json.dumps({'sha256':sha}))
+  return state,sha,stored
+ def test_archive_keeps_only_current_success_without_ssh(self):
+  with tempfile.TemporaryDirectory() as td:
+   state,sha,stored=self.archive_fixture(Path(td))
+   with patch.object(m.subprocess,'run') as worker:r=m.prune_archives(state,stored,sha);worker.assert_not_called()
+   self.assertEqual(r['deleted'],2);self.assertEqual([p.name for p in (state/'versions').iterdir()],[sha])
+   self.assertEqual(m.prune_archives(state,stored,sha)['deleted'],0)
+ def test_incomplete_deployment_or_cleanup_keeps_all_archives(self):
+  for flags in ({'requires_review':True},{'cleanup_pending':True},{'state':'rollback-requires-operator'},{'cleanup':{'state':'deferred'}}):
+   with self.subTest(flags=flags),tempfile.TemporaryDirectory() as td:
+    state,sha,stored=self.archive_fixture(Path(td));stored.update(flags)
+    self.assertEqual(m.prune_archives(state,stored,sha)['state'],'deferred');self.assertEqual(len(list((state/'versions').iterdir())),3)
+ def test_new_uncommitted_certificate_keeps_all_archives(self):
+  with tempfile.TemporaryDirectory() as td:
+   state,sha,stored=self.archive_fixture(Path(td))
+   self.assertEqual(m.prune_archives(state,stored,'c'*64)['state'],'deferred');self.assertEqual(len(list((state/'versions').iterdir())),3)
+ def test_missing_current_archive_keeps_old_archives(self):
+  with tempfile.TemporaryDirectory() as td:
+   state,sha,stored=self.archive_fixture(Path(td));(state/'versions'/sha/'after.cfg').unlink()
+   self.assertEqual(m.prune_archives(state,stored,sha)['reason'],'current-archive-incomplete');self.assertEqual(len(list((state/'versions').iterdir())),3)
+ def test_unknown_content_is_not_deleted(self):
+  with tempfile.TemporaryDirectory() as td:
+   state,sha,stored=self.archive_fixture(Path(td));(state/'versions'/('b'*64)/'operator-notes.txt').write_text('keep')
+   self.assertEqual(m.prune_archives(state,stored,sha)['state'],'deferred');self.assertEqual(len(list((state/'versions').iterdir())),3)
+ def test_symlink_is_not_followed(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);state,sha,stored=self.archive_fixture(root);outside=root/'outside';outside.mkdir();(outside/'private_key.pem').write_text('keep')
+   try:(state/'versions'/('c'*64)).symlink_to(outside,target_is_directory=True)
+   except OSError:self.skipTest('Symlink creation unavailable on this host')
+   self.assertEqual(m.prune_archives(state,stored,sha)['state'],'deferred');self.assertEqual((outside/'private_key.pem').read_text(),'keep')
  def test_unchanged_fingerprint_does_not_spawn_worker_or_write_persistent_state(self):
   with tempfile.TemporaryDirectory() as td:
    root=Path(td);certificate=root/'cert.pem';certificate.write_text('-----BEGIN CERTIFICATE-----\n'+base64.b64encode(b'offline-fixture').decode()+'\n-----END CERTIFICATE-----\n')

@@ -16,7 +16,7 @@
 ## 在相同 OpenWrt APK 系统上重新安装
 
 1. 给新旁路由恢复 LAN 地址、默认路由、DNS 与正确时间。不要在恢复过程中修改 H3C 的 PPPoE、核心接线和现有转发。
-2. 从本仓库下载源码归档，检查 `dist/SHA256SUMS` 与 `keys/unit-socat-local.pem` 公钥。安装官方 ACME 中文组件 `luci-app-acme`、`luci-i18n-acme-zh-cn`，然后在解压目录执行 `sh scripts/install.sh`。脚本先验证三个 APK 的签名并模拟安装，再正式安装。需要能访问现有官方软件源以满足 Python 等依赖；不会添加第三方软件源。
+2. 从 Releases 下载完整 `openwrt-software-apk.tar.gz`，或从本仓库源码归档使用初次成品。检查包内 `dist/SHA256SUMS`，使用同一归档的 `keys/unit-socat-local.pem` 公钥；不同 Actions 构建默认使用不同公钥。安装官方 ACME 中文组件 `luci-app-acme`、`luci-i18n-acme-zh-cn`，然后在解压目录执行 `sh scripts/install.sh`。脚本先验证三个 APK 的签名并模拟安装，再正式安装。需要能访问现有官方软件源以满足 Python 等依赖；不会添加第三方软件源。
 3. 新装 H3C 插件默认关闭。先执行 `python3 /usr/libexec/unit-h3c-manager.py enable 0`。在隔离的临时目录解压私密备份，先把备份中`routers.json`的`deployment_enabled`改为false，再恢复到原路径，保持目录700、口令/密钥文件600；不要先覆盖启用状态的配置再事后关闭。保持暂停直到验收完成。
 4. 验证 SSH 主机密钥仍属于原来的 R1/R2；设备更换后必须通过可信途径获取新主机密钥，不能简单关闭主机检查。确认路由器 IP、账号、域名列表匹配 `routers.json`。
 5. 执行 `python3 /usr/libexec/unit-h3c-acme.py`，只验证本地证书；再执行 `python3 /usr/libexec/unit-h3c-manager.py audit`，只读核对443/11443及运行/保存配置。证书已过期、链不受信或主机密钥不同，必须处理后再启用。

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-h3c-acme
 PKG_VERSION:=20261208
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=GPL-3.0-only
 LUCI_TITLE:=H3C ACME certificate deployment manager
 LUCI_DEPENDS:=+luci-app-acme +acme-acmesh +acme-acmesh-dnsapi +python3-light +python3-codecs +python3-paramiko +python3-cryptography +python3-six +openssl-util

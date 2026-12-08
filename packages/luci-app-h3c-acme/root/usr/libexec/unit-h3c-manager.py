@@ -24,6 +24,52 @@ def leaf_sha(path):
  if not m:raise ValueError('No certificate')
  return hashlib.sha256(base64.b64decode(m[1])).hexdigest()
 
+ARCHIVE_FILES=frozenset(('before.cfg','before-state.json','certificate.pem','fullchain.pem','private_key.pem','certificate-readback.txt','after.cfg'))
+
+def prune_archives(state_dir,stored,current_sha):
+ """Keep one committed deployment archive. Only remove known flat file sets.
+
+ Runs locally under the manager lock, without SSH or persistent status writes.
+ Failed/incomplete deployment evidence and unrecognized paths are never removed.
+ """
+ state_dir=Path(state_dir);versions=state_dir/'versions'
+ result={'policy':'latest-successful-only','deleted':0,'state':'deferred'}
+ if (stored.get('requires_review') or stored.get('cleanup_pending') or
+     stored.get('state') not in ('deployed-and-saved','unchanged') or
+     stored.get('cleanup',{}).get('state')!='clean' or stored.get('sha256')!=current_sha):
+  result['reason']='deployment-or-cleanup-not-complete';return result
+ deployed=read(state_dir/'last-deployed.json')
+ if deployed.get('sha256')!=current_sha:
+  result['reason']='last-successful-deployment-mismatch';return result
+ if not re.fullmatch('[0-9a-f]{64}',current_sha or ''):
+  result['reason']='invalid-certificate-fingerprint';return result
+ if not versions.exists():result.update(state='clean',retained=0);return result
+ if state_dir.is_symlink() or versions.is_symlink():
+  result['reason']='unexpected-symlink';return result
+ root=versions.resolve();keep=versions/current_sha
+ if keep.is_symlink() or not keep.is_dir() or keep.resolve().parent!=root:
+  result['reason']='current-successful-archive-missing';return result
+ current=list(keep.iterdir())
+ if {p.name for p in current}!=ARCHIVE_FILES or any(p.is_symlink() or not p.is_file() for p in current):
+  result['reason']='current-archive-incomplete';return result
+ if leaf_sha(keep/'certificate.pem')!=current_sha:
+  result['reason']='current-archive-certificate-mismatch';return result
+ removals=[]
+ for folder in versions.iterdir():
+  if folder==keep:continue
+  if (not re.fullmatch('[0-9a-f]{64}',folder.name) or folder.is_symlink() or
+      not folder.is_dir() or folder.resolve().parent!=root):
+   result['reason']='unrecognized-archive-path';return result
+  files=list(folder.iterdir())
+  if any(p.is_symlink() or not p.is_file() or p.name not in ARCHIVE_FILES or p.resolve().parent!=folder.resolve() for p in files):
+   result['reason']='unrecognized-archive-content';return result
+  removals.append((folder,files))
+ for folder,files in removals:
+  for path in files:path.unlink()
+  folder.rmdir();result['deleted']+=1
+ result.update(state='clean',retained=1)
+ return result
+
 def status():
  cfg=read(CONFIG);rows=[]
  for router,entry in cfg.get('routers',{}).items():
@@ -49,7 +95,7 @@ def status():
     'deployed_sha256':deployed.get('sha256'),'state':stored.get('state','not-deployed'),
     'requires_review':stored.get('requires_review',False),'expires':deployed.get('expires'),
     'deployed_at':deployed.get('updated_at'),'next_renewal':renew,'runtime':runtime,'audit':audit,
-    'retained_versions':len(list((Path(cfg['state_dir'])/router/'versions').glob('*'))),'cleanup':stored.get('cleanup',{}),'ca_certificates':stored.get('ca_certificates',[]),
+    'retained_versions':len(list((Path(cfg['state_dir'])/router/'versions').glob('*'))),'archive_retention':runtime.get('archive_retention',{}),'cleanup':stored.get('cleanup',{}),'ca_certificates':stored.get('ca_certificates',[]),
     'synchronized':bool(sha and sha==deployed.get('sha256') and not stored.get('requires_review'))})
  return {'enabled':cfg.get('deployment_enabled',False),'routers':rows,
   'schedule':{'acme':'每天 00:00 检查是否到续期时间','retry':'每小时第 17 分钟仅检查本地指纹，待部署时才连接 H3C','audit':'每天 06:23 只读核对在线证书，不导入、不重启、不保存'},
@@ -85,6 +131,8 @@ def run(mode):
       result.update(state='deployment-finished' if proc.returncode==0 else 'deployment-deferred-or-failed',exit=proc.returncode)
       result['details']=[json.loads(line) for line in proc.stdout.splitlines() if line.startswith('{')][-2:]
       failed |= proc.returncode!=0
+     if cfg.get('deployment_enabled'):
+      result['archive_retention']=prune_archives(Path(cfg['state_dir'])/router,read(Path(cfg['state_dir'])/router/'status.json'),sha)
     else:
      args=[sys.executable,WORKER,'--audit','--router',router]
      proc=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=180)

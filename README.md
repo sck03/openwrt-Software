@@ -6,7 +6,7 @@
 |---|---|---|
 | Socat界面 | `dist/luci-app-socat-20260322-r1.apk` | 固定版本的 Lienol 开源源码，本地打包，默认不开启转发 |
 | Socat简体中文 | `dist/luci-i18n-socat-zh-cn-20260322-r1.apk` | 同一源码的翻译，附PO到LMO转换脚本 |
-| H3C证书部署 | `dist/luci-app-h3c-acme-20261208-r5.apk` | 本仓库自定义扩展，提供状态、只读核对、自动清理和暂停开关 |
+| H3C证书部署 | `dist/luci-app-h3c-acme-20261208-r6.apk` | 本仓库自定义扩展，提供状态、只读核对、自动清理和暂停开关 |
 | ACME签发界面 | 从固件软件源安装 `luci-app-acme` / `luci-i18n-acme-zh-cn` | 使用OpenWrt现有组件，不重复实现证书签发 |
 
 H3C扩展**不是H3C官方插件，也不是通用的任意路由器证书插件**。已固定目标IP、SAN和SSH主机密钥验证流程；迁移到其他环境要修改并重新验收。已有原生ACME界面负责签发和续期，本扩展负责H3C导入与验证。
@@ -34,6 +34,7 @@ LuCI“服务 → H3C 证书部署”显示签发时间、旁路由证书到期�
 - 新证书验证、切换成功后保存；旧对象清理完成后若配置有变化，再保存一次。没有新证书和清理任务时零保存。失败时可能保存必要的回退结果。
 - 有在线VPN会话、未保存配置或待人工核查状态时停止自动变更。
 - 成功部署后自动删除不再引用的旧服务器证书、专用私钥与 TLS 证书策略，不设6代停止上限。新域携带完整链，清理后回读所有剩余CA、在线证书和保存配置。仍被其他功能使用的CA保留；未知对象不自动删除。
+- 旁路由 `state/<router>/versions/` 归档在部署及H3C清理成功后**只保留最近一次成功部署**。中断或待核查时暂留相关归档，未知文件或符号链接不删除。归档含配置、证书和私钥，仅供本地恢复，不得上传GitHub。这一步不连接H3C、不执行save；普通无变化检查不重写持久状态。
 - TLS证书策略是`ssl server-policy`，只指定HTTPS/SSL VPN的证书和TLS参数。续期不修改路由、分流、NAT、ACL、拨号或用户权限。
 - 每天只读核对全部PKI域的CA有效期，45天内显示警告；新证书链的任一CA不足7天时拒绝部署。CA链由签发机构更新，系统根信任库由官方软件包维护。旧DDNS信任域不在本插件自动替换范围。
 
@@ -46,6 +47,10 @@ python3 /usr/libexec/unit-h3c-patch-acme-ui.py
 补丁只支持已识别的页面结构，遇到不同版本会退出并保留原文件。浏览器可能需强制刷新才能看到新内容。
 
 ## 重新构建成品
+
+已提供 **GitHub Actions 自动构建及 Release 发布**。在 Actions 选择 `Build and release OpenWrt plugins`，点击 `Run workflow` 即可打包；勾选 `publish` 并填写新标签可发布到 Releases。详细步骤见 [GitHub 构建与发布](docs/BUILD.md)。默认不需要配置 Secret，临时签名私钥不会进入公开下载包；安装时使用该次发布归档自带的公钥。
+
+`keys/` 目录是公开验签材料，见 [公钥说明](keys/README.md)，没有服务器证书私钥。源码归档内 `dist/` 是初次发布的成品，Actions 新构建请从 Releases 或 Artifacts 下载完整安装归档。
 
 要求Linux/OpenWrt、Python3，以及提供`mkpkg`且支持APK3兼容输出的`apk`构建工具。已实测apk-tools 3.0.11 builder输出`--compat 3.0.0_pre1`的包可由目标APK3.0.5验签安装。**无需升级旁路由上的系统apk**；builder可放在独立目录，设置`APK_BUILDER`。
 
