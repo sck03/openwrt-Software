@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+import importlib.util,json,sys
+spec=importlib.util.spec_from_file_location('manager','/usr/libexec/unit-h3c-manager.py')
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+if sys.argv[1]=='list':
+ print(json.dumps({'status':{},'audit':{},'retry':{},'set_enabled':{'enabled':True}}))
+elif sys.argv[1]=='call':
+ method=sys.argv[2]
+ try:data=json.loads(sys.stdin.readline() or '{}')
+ except ValueError:data={}
+ if method=='status':result=m.status()
+ elif method=='audit':result=m.launch('audit')
+ elif method=='retry':result=m.launch('pending')
+ elif method=='set_enabled' and isinstance(data.get('enabled'),bool):result=m.set_enabled(data['enabled'])
+ else:result={'error':'invalid-method-or-argument'}
+ print(json.dumps(result))

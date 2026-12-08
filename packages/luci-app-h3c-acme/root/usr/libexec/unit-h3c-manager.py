@@ -1,0 +1,122 @@
+#!/usr/bin/python3
+"""Small, on-demand control plane. No third-party imports on the no-op path."""
+import argparse,base64,datetime as dt,fcntl,hashlib,json,os,re,subprocess,sys,time
+from pathlib import Path
+CONFIG=Path('/etc/h3c-acme/routers.json')
+RUNTIME=Path('/tmp/h3c-acme')
+WORKER='/usr/libexec/unit-h3c-acme.py'
+
+def read(path,default=None):
+ try:return json.loads(Path(path).read_text())
+ except (FileNotFoundError,ValueError):return {} if default is None else default
+
+def write(path,data):
+ path=Path(path);path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+ tmp=path.with_suffix('.tmp');fd=os.open(tmp,os.O_CREAT|os.O_TRUNC|os.O_WRONLY,0o600)
+ with os.fdopen(fd,'w') as f:json.dump(data,f,ensure_ascii=False)
+ os.replace(tmp,path)
+
+def now():return dt.datetime.now(dt.timezone.utc).isoformat()
+
+def leaf_sha(path):
+ raw=Path(path).read_bytes()
+ m=re.search(rb'-----BEGIN CERTIFICATE-----\s+(.*?)-----END CERTIFICATE-----',raw,re.S)
+ if not m:raise ValueError('No certificate')
+ return hashlib.sha256(base64.b64decode(m[1])).hexdigest()
+
+def status():
+ cfg=read(CONFIG);rows=[]
+ for router,entry in cfg.get('routers',{}).items():
+  stored=read(Path(cfg['state_dir'])/router/'status.json')
+  deployed=read(Path(cfg['state_dir'])/router/'last-deployed.json')
+  if not deployed and stored.get('state') in ('deployed-and-saved','unchanged') and not stored.get('requires_review'):deployed=stored
+  runtime=read(RUNTIME/(router+'.json'));audit=read(RUNTIME/(router+'-audit.json'))
+  try:sha=leaf_sha(entry['certificate'])
+  except (OSError,ValueError):sha=None
+  conf=Path('/etc/acme')/entry['domains'][0]/(entry['domains'][0]+'.conf')
+  try:text=conf.read_text()
+  except OSError:text=''
+  match=re.search(r"(?m)^Le_NextRenewTime='(\d+)'$",text)
+  renew=dt.datetime.fromtimestamp(int(match[1]),dt.timezone.utc).isoformat() if match else None
+  issued=re.search(r"(?m)^Le_CertCreateTimeStr='([^']+)'$",text)
+  try:
+   proc=subprocess.run(['openssl','x509','-in',entry['certificate'],'-noout','-enddate','-issuer'],capture_output=True,text=True,timeout=4)
+   end=re.search(r'(?m)^notAfter=(.+)$',proc.stdout);issuer=re.search(r'(?m)^issuer=(.+)$',proc.stdout)
+   issued_expires=dt.datetime.strptime(end[1],'%b %d %H:%M:%S %Y %Z').replace(tzinfo=dt.timezone.utc).isoformat() if end else None
+  except Exception:issued_expires=None;issuer=None
+  rows.append({'router':router,'host':entry['host'],'domains':entry['domains'],'certificate_sha256':sha,
+    'issued_at':issued[1] if issued else None,'issued_expires':issued_expires,'issuer':issuer[1] if issuer else None,
+    'deployed_sha256':deployed.get('sha256'),'state':stored.get('state','not-deployed'),
+    'requires_review':stored.get('requires_review',False),'expires':deployed.get('expires'),
+    'deployed_at':deployed.get('updated_at'),'next_renewal':renew,'runtime':runtime,'audit':audit,
+    'retained_versions':len(list((Path(cfg['state_dir'])/router/'versions').glob('*'))),'cleanup':stored.get('cleanup',{}),'ca_certificates':stored.get('ca_certificates',[]),
+    'synchronized':bool(sha and sha==deployed.get('sha256') and not stored.get('requires_review'))})
+ return {'enabled':cfg.get('deployment_enabled',False),'routers':rows,
+  'schedule':{'acme':'每天 00:00 检查是否到续期时间','retry':'每小时第 17 分钟仅检查本地指纹，待部署时才连接 H3C','audit':'每天 06:23 只读核对在线证书，不导入、不重启、不保存'},
+  'busy':busy()}
+
+def busy():
+ Path('/var/lock').mkdir(exist_ok=True)
+ with open('/var/lock/unit-h3c-manager.lock','a') as lock:
+  try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);return False
+  except BlockingIOError:return True
+
+def run(mode):
+ os.umask(0o077);RUNTIME.mkdir(mode=0o700,exist_ok=True)
+ with open('/var/lock/unit-h3c-manager.lock','a') as lock:
+  try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  except BlockingIOError:return 0
+  cfg=read(CONFIG);failed=False
+  for router,entry in cfg['routers'].items():
+   result={'checked_at':now(),'mode':mode,'router':router}
+   stored=read(Path(cfg['state_dir'])/router/'status.json')
+   try:
+    if entry.get('password','').startswith('REPLACE_') or entry.get('host_key',{}).get('base64','').startswith('REPLACE_'):
+     result['state']='not-configured';write(RUNTIME/(router+'.json'),result);continue
+    sha=leaf_sha(entry['certificate']);result['certificate_sha256']=sha
+    if mode=='pending':
+     if not cfg.get('deployment_enabled'):result['state']='paused'
+     elif stored.get('requires_review'):result['state']='requires-review'
+     elif sha==stored.get('sha256') and stored.get('state') in ('deployed-and-saved','unchanged') and stored.get('cleanup_version')==1 and not stored.get('cleanup_pending'):
+      result.update(state='unchanged-local-no-ssh-no-save',ssh_connections=0,save_commands=0)
+     else:
+      args=[sys.executable,WORKER,'--apply','--router',router]
+      proc=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=600)
+      result.update(state='deployment-finished' if proc.returncode==0 else 'deployment-deferred-or-failed',exit=proc.returncode)
+      result['details']=[json.loads(line) for line in proc.stdout.splitlines() if line.startswith('{')][-2:]
+      failed |= proc.returncode!=0
+    else:
+     args=[sys.executable,WORKER,'--audit','--router',router]
+     proc=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=180)
+     result.update(state='audit-ok' if proc.returncode==0 else 'audit-failed',exit=proc.returncode,save_commands=0)
+     result['details']=[json.loads(line) for line in proc.stdout.splitlines() if line.startswith('{')][-2:]
+     failed |= proc.returncode!=0
+   except Exception as exc:result.update(state='check-failed',error_type=type(exc).__name__);failed=True
+   write(RUNTIME/(router+('-audit' if mode=='audit' else '')+'.json'),result)
+   print(json.dumps(result),flush=True)
+  return int(failed)
+
+def set_enabled(value):
+ with open('/var/lock/unit-h3c-manager.lock','a') as lock:
+  try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  except BlockingIOError:return {'error':'busy'}
+  cfg=read(CONFIG)
+  if value and any(row['requires_review'] for row in status()['routers']):return {'error':'requires-review'}
+  if cfg.get('deployment_enabled')!=value:cfg['deployment_enabled']=value;write(CONFIG,cfg)
+  return {'enabled':value}
+
+def launch(mode):
+ if busy():return {'started':False,'busy':True}
+ RUNTIME.mkdir(mode=0o700,exist_ok=True)
+ # Fixed arguments only. No caller-supplied executable, command or path.
+ with open(RUNTIME/'last-job.log','w') as log:
+  p=subprocess.Popen([sys.executable,__file__,mode],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+ return {'started':True,'pid':p.pid}
+
+if __name__=='__main__':
+ os.umask(0o077)
+ mode=sys.argv[1]
+ if mode in ('pending','audit'):sys.exit(run(mode))
+ if mode=='status':print(json.dumps(status()))
+ elif mode=='launch':print(json.dumps(launch(sys.argv[2])))
+ elif mode=='enable':print(json.dumps(set_enabled(sys.argv[2]=='1')))

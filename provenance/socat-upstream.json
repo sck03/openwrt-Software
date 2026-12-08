@@ -1,0 +1,51 @@
+{
+  "repository": "Lienol/openwrt-package",
+  "commit": "33de45e71201007c8501ea9e9f26f02543d666f5",
+  "files": [
+    {
+      "path": "luci-app-socat/Makefile",
+      "git_blob": "3392a7689a2419511cd039d649a9239067829a78",
+      "sha256": "0f87ad9a691d229e091ee474c5e0dc5e87cdd370b78f8fc246313753e0dcfeab"
+    },
+    {
+      "path": "luci-app-socat/htdocs/luci-static/resources/view/socat.js",
+      "git_blob": "07c1fcd685362599401bf26b4a8187466d8e4cbc",
+      "sha256": "b81c5dc2f8775d7f86dc3a207e26357c4c5cfb542f259fe37e2bcb6620947b53"
+    },
+    {
+      "path": "luci-app-socat/po/templates/socat.pot",
+      "git_blob": "da54eb68bdf3c00a7a3e94281ce51d3c5eca2662",
+      "sha256": "ebc1b4f0eb220dd98a168c1299ca4b85db42259026947620055ffb7eeacb391f"
+    },
+    {
+      "path": "luci-app-socat/po/zh_Hans/socat.po",
+      "git_blob": "dba7f3625ec10f1751243aadd1f851f29a9db111",
+      "sha256": "80bb2c7077347bae47f93163a404a7e2ee237a20c51ff87ab0e63478d09c0a5b"
+    },
+    {
+      "path": "luci-app-socat/root/etc/config/luci_socat",
+      "git_blob": "9c4c6d2afc79892dee5484706f34f66a5cdd3b30",
+      "sha256": "ae471b461af551a673b6de7a398dcd9e31a8ca0897ca4f2ea5e93ed6f232e54d"
+    },
+    {
+      "path": "luci-app-socat/root/etc/init.d/luci_socat",
+      "git_blob": "64aef77b54aab6182c0557dd87450a8d4b43a5e8",
+      "sha256": "5f3c458f7e57d590b09f2218e5e079a7cf601652b0da6cefb7f7a20fa5630fa4"
+    },
+    {
+      "path": "luci-app-socat/root/usr/share/luci/menu.d/luci-app-socat.json",
+      "git_blob": "c4e530841ce1bc4d82df7a169a7efa20966cd2ab",
+      "sha256": "12e0da2bdc298017e950eb2c654618547bc43dd7977266523e1bbfbe10d89f66"
+    },
+    {
+      "path": "luci-app-socat/root/usr/share/rpcd/acl.d/luci-app-socat.json",
+      "git_blob": "74f55bf5435072ede3b60d7d5be615fdaa508151",
+      "sha256": "9fe21189b4d2b3f39e3912e409d4296668a8ae27f0293cbcdcfd98911657d0f2"
+    },
+    {
+      "path": "luci-app-socat/root/usr/share/ucitrack/luci-app-socat.json",
+      "git_blob": "d80e815a9a08afbf3342ba5f4893b2efce494397",
+      "sha256": "7882b0b1c0368f4972eec857b89f97017912747ec5f632b3e2f562b60a6424f6"
+    }
+  ]
+}

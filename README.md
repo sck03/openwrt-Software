@@ -1,1 +1,74 @@
-# openwrt-Software
+# OpenWrt 软件与恢复材料
+
+保存本网络使用的 Socat 中文界面、H3C 证书部署界面及可重新构建的源码。实测平台：N1，OpenWrt 25.12-SNAPSHOT，APK 3.0.5，aarch64；H3C R1/R2 为 Comware 7.1.064 R6749P43。APK 中的界面和脚本为 noarch，但依赖包必须与目标固件匹配。
+
+| 组件 | 成品 | 来源与用途 |
+|---|---|---|
+| Socat界面 | `dist/luci-app-socat-20260322-r1.apk` | 固定版本的 Lienol 开源源码，本地打包，默认不开启转发 |
+| Socat简体中文 | `dist/luci-i18n-socat-zh-cn-20260322-r1.apk` | 同一源码的翻译，附PO到LMO转换脚本 |
+| H3C证书部署 | `dist/luci-app-h3c-acme-20261208-r5.apk` | 本仓库自定义扩展，提供状态、只读核对、自动清理和暂停开关 |
+| ACME签发界面 | 从固件软件源安装 `luci-app-acme` / `luci-i18n-acme-zh-cn` | 使用OpenWrt现有组件，不重复实现证书签发 |
+
+H3C扩展**不是H3C官方插件，也不是通用的任意路由器证书插件**。已固定目标IP、SAN和SSH主机密钥验证流程；迁移到其他环境要修改并重新验收。已有原生ACME界面负责签发和续期，本扩展负责H3C导入与验证。
+
+## 重新安装
+
+先阅读[恢复步骤](docs/RECOVERY.md)。下载仓库源码归档并解压到旁路由后，在仓库目录执行：
+
+```sh
+apk add luci-app-acme luci-i18n-acme-zh-cn
+sh scripts/install.sh
+```
+
+不要通过`--allow-untrusted`跳过验签。`keys/unit-socat-local.pem`是公钥，签名私钥不公开。下载后先核对`dist/SHA256SUMS`。此仓库没有配置自动在线软件源；更新需下载并验证新包。
+
+软件安装完成不等于私密配置已恢复。全新安装默认关闭自动部署，`/etc/h3c-acme/routers.example.json`只有占位符。必须恢复自己的私密备份，检查设备主机密钥及证书，再启用。私密备份生成脚本见`scripts/backup-private.sh`；生成文件不得提交到Git。
+
+## 页面和自动化行为
+
+LuCI“服务 → H3C 证书部署”显示签发时间、旁路由证书到期时间、H3C上次成功部署时间与证书、下次续期窗口、失败原因和两个SHA-256指纹。提供“只读核对 H3C”“检查待部署证书”“暂停/启用自动部署”。不额外运行常驻服务。
+
+- ACME仍每天00:00检查是否到续期时间。检查不等于签发。
+- 续期成功事件触发部署检查；每小时第17分钟补查本地指纹。
+- **指纹未变时零SSH、零导入、零重启、零save。** 每天06:23另做只读在线核对。
+- 新证书验证、切换成功后保存；旧对象清理完成后若配置有变化，再保存一次。没有新证书和清理任务时零保存。失败时可能保存必要的回退结果。
+- 有在线VPN会话、未保存配置或待人工核查状态时停止自动变更。
+- 成功部署后自动删除不再引用的旧服务器证书、专用私钥与 TLS 证书策略，不设6代停止上限。新域携带完整链，清理后回读所有剩余CA、在线证书和保存配置。仍被其他功能使用的CA保留；未知对象不自动删除。
+- TLS证书策略是`ssl server-policy`，只指定HTTPS/SSL VPN的证书和TLS参数。续期不修改路由、分流、NAT、ACL、拨号或用户权限。
+- 每天只读核对全部PKI域的CA有效期，45天内显示警告；新证书链的任一CA不足7天时拒绝部署。CA链由签发机构更新，系统根信任库由官方软件包维护。旧DDNS信任域不在本插件自动替换范围。
+
+ACME中的“找到 DDNS 域名”功能保留。补丁使用`lookup_host`作为候选，排除`vpn1@example.com`这样的DDNS参数，并排除已经配置的域名。没有候选时显示“没有待导入的域名”。修改不删除DDNS服务、不更改DNS记录。升级ACME后可再运行：
+
+```sh
+python3 /usr/libexec/unit-h3c-patch-acme-ui.py
+```
+
+补丁只支持已识别的页面结构，遇到不同版本会退出并保留原文件。浏览器可能需强制刷新才能看到新内容。
+
+## 重新构建成品
+
+要求Linux/OpenWrt、Python3，以及提供`mkpkg`且支持APK3兼容输出的`apk`构建工具。已实测apk-tools 3.0.11 builder输出`--compat 3.0.0_pre1`的包可由目标APK3.0.5验签安装。**无需升级旁路由上的系统apk**；builder可放在独立目录，设置`APK_BUILDER`。
+
+```sh
+# 私钥放在仓库以外；不要覆盖已有密钥。
+umask 077
+openssl ecparam -name prime256v1 -genkey -noout -out /safe/path/package-key.pem
+openssl pkey -in /safe/path/package-key.pem -pubout -out /safe/path/package-public.pem
+SIGNING_KEY=/safe/path/package-key.pem APK_BUILDER=/path/to/apk.static sh scripts/build-apk.sh
+```
+
+重建后的包由你的新密钥签名，安装前要信任你自己的公钥。仓库公钥只能验证此处发布的包。脚本保留源码版本与依赖信息；构建时间和签名会使成品SHA-256不同，不承诺逐字节可复现。
+
+`packages/*/Makefile`同时保留LuCI SDK包装入口；本次实际验收的是直接APK构建路径。未验证旧版opkg/IPK固件，不能把APK改后缀后安装。
+
+## 测试与范围
+
+```sh
+python3 tests/test_deployment.py
+python3 tests/test_manager.py
+python3 tests/test_cleanup.py
+```
+
+离线测试覆盖信任链、密钥匹配、SAN错误、在线会话延后、未保存配置保护、意外配置变化、回退、幂等、H3C提示符和本地无变化路径。2026-12-08实机完成R1/R2公共证书导入、443/11443完整链和六个域名验证、保存一致性核验、LuCI只读操作验收。实际桌面/移动iNode隧道仍需在对应客户端验证；不把TLS握手等同于终端VPN验收。
+
+完整版权和来源见[NOTICE](NOTICE.md)。本仓库不包含用户口令、Cloudflare Token、证书私钥或私密恢复包。

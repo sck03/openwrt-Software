@@ -1,0 +1,11 @@
+.build/
+__pycache__/
+*.pyc
+*-key.pem
+*private*.pem
+routers.json
+*.conf
+*.log
+.env*
+backup*/
+private*/
