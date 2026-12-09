@@ -3,8 +3,8 @@ import copy
 import unittest
 from test_deployment import m, BASE
 
-BACKUP = {'host':'192.168.18.2','domains':['oa3.opik.net'],'gateway':'UNIT_DYNU','vpn_port':11444,'manage_https':False}
-CONFIG = BASE.replace('return\n','sslvpn gateway UNIT_DYNU\n ip address 0.0.0.0 port 11444\n ssl server-policy OLD_BACKUP\n service enable\n#\nreturn\n')
+BACKUP = {'host':'192.168.18.2','domains':['oa3.opik.net'],'gateway':'UNIT_DYNU','vpn_port':12443,'manage_https':False}
+CONFIG = BASE.replace('return\n','sslvpn gateway UNIT_DYNU\n ip address 0.0.0.0 port 12443\n ssl server-policy OLD_BACKUP\n service enable\n#\nreturn\n')
 
 class MultiTargetTests(unittest.TestCase):
  def test_four_targets_are_strictly_pinned(self):
@@ -34,7 +34,7 @@ class MultiTargetTests(unittest.TestCase):
  def test_binding_selects_target_gateway_and_checks_port(self):
   self.assertEqual(m.bindings(CONFIG,BACKUP)['vpn'],'OLD_BACKUP')
   with self.assertRaises(m.GuardError):m.bindings(CONFIG,{**BACKUP,'vpn_port':11445})
-  self.assertEqual(m.tls_ports(BACKUP),[11444])
+  self.assertEqual(m.tls_ports(BACKUP),[12443])
  def test_cleanup_never_claims_sibling_namespace(self):
   active=m.names_for('r2','1'*64);old=m.names_for('r2','2'*64);backup=m.names_for('r2d','3'*64)
   config=CONFIG

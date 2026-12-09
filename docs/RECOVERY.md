@@ -26,11 +26,11 @@
 
 ## r7四目标恢复补充
 
-R1/R2各有主入口11443和Dynu备用入口11444。必须恢复四个ACME订单及 `/etc/acme/accounts/r1`、`r1d`、`r2`、`r2d` 四套账户目录；主订单用Cloudflare，备用订单用Dynu直接TXT，不能恢复旧的跨服务商验证别名。`scripts/backup-private.sh` 已覆盖这些路径。
+R1/R2各有主入口11443和Dynu备用入口12443。必须恢复四个ACME订单及 `/etc/acme/accounts/r1`、`r1d`、`r2`、`r2d` 四套账户目录；主订单用Cloudflare，备用订单用Dynu直接TXT，不能恢复旧的跨服务商验证别名。`scripts/backup-private.sh` 已覆盖这些路径。
 
 旧设备私密备份完全丢失时，用 `/etc/h3c-acme/acme.example` 模板分别填入Cloudflare Token/Zone ID与Dynu OAuth Client ID/Secret；先运行 `/usr/libexec/unit-h3c-setup.sh` 建立账户目录。模板中的四个订单默认关闭，填写并核对后逐个启用。不要用Dynu网站登录密码代替OAuth密钥。现有域名目录若仍是旧混合订单，不能仅改UCI后直接续期，须按[独立续期说明](DUAL-DOMAIN.md)迁移真实订单。
 
-H3C替换机需要先恢复两个SSL VPN网关、共同的UNIT_REMOTE及各自证书策略；插件不创建业务网关和用户权限。恢复后只读核对主入口443/11443和备用入口11444。源码示例只提供占位配置；完整R1/R2/S5120业务命令在用户的私密恢复交付包，不公开到本仓库。
+H3C替换机需要先恢复两个SSL VPN网关、共同的UNIT_REMOTE及各自证书策略；插件不创建业务网关和用户权限。恢复后只读核对主入口443/11443和备用入口12443。源码示例只提供占位配置；完整R1/R2/S5120业务命令在用户的私密恢复交付包，不公开到本仓库。
 
 每入口保留最近一次成功归档，正常为四个目标各1份。原生ACME升级后运行 `/usr/libexec/unit-h3c-setup.sh`，检查LuCI未出现运行隔离补丁缺失告警。
 

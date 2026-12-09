@@ -33,9 +33,9 @@ ALLOWED = {
 }
 TARGETS = {
     'r1': ('r1', 'UNIT_GW', 11443, True, ['vpn1.zjbridgegroup.com', 'vpn2.zjbridgegroup.com']),
-    'r1d': ('r1', 'UNIT_DYNU', 11444, False, ['oa1.opik.net', 'oa2.opik.net']),
+    'r1d': ('r1', 'UNIT_DYNU', 12443, False, ['oa1.opik.net', 'oa2.opik.net']),
     'r2': ('r2', 'UNIT_GW', 11443, True, ['vpn3.zjbridgegroup.com']),
-    'r2d': ('r2', 'UNIT_DYNU', 11444, False, ['oa3.opik.net']),
+    'r2d': ('r2', 'UNIT_DYNU', 12443, False, ['oa3.opik.net']),
 }
 PROMPT = re.compile(r'(?:^|\n)(?:<[^<>\r\n]{1,110}>|\[[^\[\]\r\n]{1,150}\])\s*$')
 ERROR = re.compile(r'Unrecognized command|Incomplete command|Too many parameters|Wrong parameter|Permission denied|Ambiguous command|Invalid command|Error:|Failed to', re.I)
