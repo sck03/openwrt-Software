@@ -12,6 +12,7 @@ on:
         type: string
         default: ''
   push:
+    branches: ['main']
     tags: ['plugins-v*']
   pull_request:
     paths: ['packages/**', 'scripts/**', 'tests/**', '.github/workflows/**', 'keys/**']
