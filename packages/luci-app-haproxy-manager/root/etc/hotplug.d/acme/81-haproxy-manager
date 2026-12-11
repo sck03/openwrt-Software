@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "${ACTION:-}" = renewed ] || [ "${ACTION:-}" = issued ] || exit 0
+/usr/libexec/haproxy-manager.py reload || logger -t haproxy-manager 'Certificate update failed; check HAProxy management status'

@@ -1,0 +1,1 @@
+{"luci-app-haproxy-manager":{"description":"Manage isolated HAProxy HTTP HTTPS and TCP proxies","read":{"ubus":{"luci.haproxy-manager":["status"]}},"write":{"ubus":{"luci.haproxy-manager":["apply","reload"]}}}}

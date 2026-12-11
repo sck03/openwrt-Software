@@ -1,0 +1,1 @@
+{"admin/services/haproxy-manager":{"title":"HAProxy 代理","order":52,"action":{"type":"view","path":"haproxy-manager"},"depends":{"acl":["luci-app-haproxy-manager"]}}}

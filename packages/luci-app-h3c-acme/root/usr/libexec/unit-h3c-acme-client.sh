@@ -2,7 +2,11 @@
 # Called under the native hook's per-order lock; no resident service.
 set -eu
 case "${ACME_TARGET:-}" in
- r1|r1d|r2|r2d)
+ '' ) ;;
+ *[!a-z0-9_-]*|[!a-z]* ) echo 'Unsupported H3C ACME target' >&2; exit 1 ;;
+ esac
+if [ -n "${ACME_TARGET:-}" ]; then
+ if [ "${#ACME_TARGET}" -gt 8 ]; then echo 'Unsupported H3C ACME target' >&2; exit 1; fi
   umask 077
   runtime="/tmp/h3c-acme/acme/$ACME_TARGET"
   mkdir -p "$runtime"
@@ -11,8 +15,5 @@ case "${ACME_TARGET:-}" in
   export HTTP_HEADER="$runtime/http.header" LE_TEMP_DIR="$runtime/tmp"
   mkdir -p "$LE_TEMP_DIR"
   : > "$LOG_FILE"
-  ;;
- '') ;;
- *) echo 'Unsupported H3C ACME target' >&2; exit 1 ;;
-esac
+fi
 exec /usr/lib/acme/client/acme.sh "$@"

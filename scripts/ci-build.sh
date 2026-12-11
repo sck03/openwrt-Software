@@ -33,7 +33,7 @@ for package in "$bundle"/dist/*.apk; do
  "$APK_BUILDER" --keys-dir "$bundle/keys" extract --destination "$work/$name" "$package"
 done
 cp "$REPO/scripts/install.sh" "$bundle/scripts/"
-cp "$REPO/docs/BUILD.md" "$REPO/docs/RECOVERY.md" "$bundle/docs/"
+cp "$REPO/docs/BUILD.md" "$REPO/docs/RECOVERY.md" "$REPO/docs/HAPROXY.md" "$REPO/docs/H3C-GENERIC.md" "$bundle/docs/"
 cp "$REPO/LICENSE" "$REPO/NOTICE.md" "$bundle/"
 cp -R "$REPO/LICENSES" "$bundle/"
 commit=$(git -C "$REPO" rev-parse HEAD)
@@ -53,7 +53,7 @@ info = {'source_commit': sys.argv[4], 'built_at_utc': datetime.datetime.now(date
         'packages': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((bundle/'dist').glob('*.apk'))}}
 (bundle/'BUILD-INFO.json').write_text(json.dumps(info, indent=2)+'\n', encoding='utf-8')
 (bundle/'README.txt').write_text('OpenWrt APK3 plugin install bundle\n\nExtract this complete archive on the router and run: sh scripts/install.sh\nUse the public key included in THIS archive. See docs/BUILD.md and docs/RECOVERY.md.\nInstallation does not restore private configuration or enable H3C deployment.\nSource: https://github.com/sck03/openwrt-Software/tree/'+sys.argv[4]+'\n', encoding='utf-8')
-notes = '''由本仓库源码自动构建的三个 APK，适用于支持 APK3 的 OpenWrt。未验证旧版 opkg/IPK。
+notes = '''由本仓库源码自动构建的四个 APK，适用于支持 APK3 的 OpenWrt。未验证旧版 opkg/IPK。
 
 下载 `openwrt-software-apk.tar.gz`，将完整目录解压到旁路由，执行 `sh scripts/install.sh`。
 归档含 APK、安装脚本、对应验签公钥、校验值和恢复说明，不含签名私钥或设备凭据。

@@ -1,6 +1,6 @@
 # 在 GitHub 生成和发布插件
 
-仓库包含直接 APK 构建脚本和 `.github/workflows/build-release.yml` 工作流。无需旁路由参与构建，也不用在 GitHub 保存路由器口令、DNS Token 或服务器证书私钥。当前输出三个 noarch APK，目标为支持 APK3 的 OpenWrt；不生成整机固件或旧版 IPK。
+仓库包含直接 APK 构建脚本和 `.github/workflows/build-release.yml` 工作流。无需旁路由参与构建，也不用在 GitHub 保存路由器口令、DNS Token 或服务器证书私钥。当前输出四个 noarch APK，目标为支持 APK3 的 OpenWrt；不生成整机固件或旧版 IPK。
 
 ## 手动构建 / 发布
 
@@ -9,7 +9,7 @@
 3. 要发布到 Releases，勾选 `publish`，填写新标签，例如 `plugins-v20261208-1`。已存在的 Release 不覆盖，更新时使用新标签。
 4. 也可推送 `plugins-v*` 标签自动构建发布。PR 会构建和验证，但不会发布。
 
-工作流先检查源码和部署回归用例，再下载固定 `apk-tools 3.0.11` 源码、核对 SHA-256 并编译，随后构建三个 APK，验证签名并解包检查，最后生成下载包。发布任务只能在构建成功后运行。
+工作流先检查源码和部署回归用例，再下载固定 `apk-tools 3.0.11` 源码、核对 SHA-256 并编译，随后构建四个 APK，验证签名并解包检查，最后生成下载包。发布任务只能在构建成功后运行。
 
 ## 下载和安装
 
@@ -28,7 +28,7 @@ sh scripts/install.sh
 
 若需要所有版本使用固定签名身份，在仓库 **Settings → Secrets and variables → Actions → New repository secret** 添加 `APK_SIGNING_KEY_PEM`，值为自己的 EC P-256 签名私钥 PEM 全文。对应公钥必须与仓库 `keys/unit-socat-local.pem` 匹配，否则构建失败。GitHub Secret 不是代码文件；不要把值填进 YAML、Issue、命令参数或提交记录。没有配置时，默认临时密钥模式仍可完整构建和发布。本项目未自动上传原本地签名私钥。
 
-仓库 `keys/` 中的初始公钥用于初次手动发布的三个包。公钥可以公开，见 [公钥说明](../keys/README.md)。
+仓库 `keys/` 中的初始公钥用于初次手动发布的四个包。公钥可以公开，见 [公钥说明](../keys/README.md)。
 
 ## 本地重新构建
 

@@ -1,1 +1,1 @@
-{"luci-app-h3c-acme":{"description":"H3C certificate status and bounded deployment controls","read":{"ubus":{"luci.h3c-acme":["status"]}},"write":{"ubus":{"luci.h3c-acme":["audit","retry","set_enabled"]}}}}
+{"luci-app-h3c-acme":{"description":"H3C certificate status and bounded deployment controls","read":{"ubus":{"luci.h3c-acme":["status"]}},"write":{"ubus":{"luci.h3c-acme":["audit","retry","save_target","set_enabled","set_target_enabled"]}}}}

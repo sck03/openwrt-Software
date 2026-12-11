@@ -9,6 +9,7 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -41,6 +42,8 @@ PROMPT = re.compile(r'(?:^|\n)(?:<[^<>\r\n]{1,110}>|\[[^\[\]\r\n]{1,150}\])\s*$'
 ERROR = re.compile(r'Unrecognized command|Incomplete command|Too many parameters|Wrong parameter|Permission denied|Ambiguous command|Invalid command|Error:|Failed to', re.I)
 PEM = re.compile(rb'-----BEGIN CERTIFICATE-----\s+.*?-----END CERTIFICATE-----', re.S)
 SAFE = re.compile(r'[A-Za-z0-9_-]{1,31}\Z')
+TARGET_ID = re.compile(r'[a-z][a-z0-9_-]{0,7}\Z')
+DOMAIN = re.compile(r'(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
 
 
 class GuardError(RuntimeError):
@@ -171,18 +174,63 @@ def tls_ports(entry):
 
 def target_signature(entry):
     fields = {key: entry.get(key) for key in ('host', 'domains', 'gateway', 'vpn_port', 'manage_https', 'certificate', 'fullchain', 'private_key')}
+    if entry.get('adapter') == 'comware-sslvpn-v1':
+        fields.update({key: entry.get(key) for key in ('adapter', 'adapter_reviewed', 'username', 'password', 'host_key', 'acme_config')})
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def validate_target(target, entry):
+    require(isinstance(target, str) and TARGET_ID.fullmatch(target) and target != 'all', 'Invalid deployment target id')
+    require(isinstance(entry, dict), 'Invalid deployment target configuration')
     if 'gateway' not in entry:
         require(target in ALLOWED and entry['host'] == ALLOWED[target][0] and entry['domains'] == ALLOWED[target][1], 'Unexpected legacy deployment target/domains')
         return
-    require(target in TARGETS, 'Unknown deployment target')
-    router, gateway, port, web, domains = TARGETS[target]
-    require(entry['host'] == ALLOWED[router][0] and entry['domains'] == domains and
-            entry['gateway'] == gateway and entry.get('vpn_port') == port and
-            entry.get('manage_https') is web, 'Unexpected deployment target/gateway/domains')
+    if 'adapter' not in entry:
+        require(target in TARGETS, 'Unknown legacy deployment target; select an explicit adapter')
+        router, gateway, port, web, domains = TARGETS[target]
+        require(entry['host'] == ALLOWED[router][0] and entry['domains'] == domains and
+                entry['gateway'] == gateway and entry.get('vpn_port') == port and
+                entry.get('manage_https') is web, 'Unexpected legacy deployment target/gateway/domains')
+        return
+
+    # A constrained adapter profile, not an arbitrary H3C command editor.
+    # New targets remain opt-in and require explicit acceptance before contact.
+    require(entry.get('adapter') == 'comware-sslvpn-v1', 'Unsupported H3C adapter')
+    require(entry.get('adapter_reviewed') is True,
+            'The Comware adapter has not been reviewed for this target')
+    host = entry.get('host')
+    require(isinstance(host, str) and 1 <= len(host) <= 253, 'Invalid router host')
+    try:
+        address = ipaddress.ip_address(host)
+        require(not (address.is_unspecified or address.is_multicast), 'Invalid router address')
+    except ValueError:
+        require(bool(DOMAIN.fullmatch(host.lower())), 'Router host must be an IP address or DNS name')
+    require(isinstance(entry.get('username'), str) and re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', entry['username']), 'Invalid SSH username')
+    require(isinstance(entry.get('password'), str) and 1 <= len(entry['password']) <= 256 and not entry['password'].startswith('REPLACE_') and '\n' not in entry['password'] and '\r' not in entry['password'], 'Router password is not configured')
+    pin = entry.get('host_key')
+    require(isinstance(pin, dict) and pin.get('type') in ('ssh-rsa', 'ssh-ed25519', 'ecdsa-sha2-nistp256'), 'Unsupported pinned SSH host-key type')
+    require(isinstance(pin.get('base64'),str) and not pin['base64'].startswith('REPLACE_'),'A verified SSH host-key pin is required')
+    try:
+        pinned_key = base64.b64decode(pin.get('base64', ''), validate=True)
+    except (ValueError, TypeError):
+        pinned_key = b''
+    require(16 <= len(pinned_key) <= 4096, 'A verified SSH host-key pin is required')
+    domains = entry.get('domains')
+    require(isinstance(domains, list) and 1 <= len(domains) <= 8 and
+            all(isinstance(x, str) and DOMAIN.fullmatch(x) for x in domains) and len(set(domains)) == len(domains),
+            'One to eight unique, lowercase DNS domains are required')
+    require(isinstance(entry.get('gateway'), str) and SAFE.fullmatch(entry['gateway']), 'Invalid SSL-VPN gateway name')
+    port = entry.get('vpn_port')
+    require(type(port) is int and 1 <= port <= 65535, 'Invalid SSL-VPN port')
+    require(type(entry.get('manage_https')) is bool, 'manage_https must be explicitly true or false')
+    for key in ('certificate', 'fullchain', 'private_key'):
+        value = entry.get(key)
+        require(isinstance(value, str) and value.startswith('/etc/ssl/acme/') and '..' not in Path(value).parts and '\n' not in value,
+                'Certificate paths must remain under /etc/ssl/acme')
+    acme_config = entry.get('acme_config')
+    if acme_config is not None:
+        require(isinstance(acme_config, str) and acme_config.startswith('/etc/acme/') and '..' not in Path(acme_config).parts and '\n' not in acme_config,
+                'ACME configuration path must remain under /etc/acme')
 
 
 def bindings(config, entry=None):
@@ -192,14 +240,16 @@ def bindings(config, entry=None):
         require(re.search(r'^ ip address 0\.0\.0\.0 port '+str(entry['vpn_port'])+r'$', match[1], re.M), 'Unexpected VPN listener address/port')
     vpn = re.search(r'^ ssl server-policy (\S+)$', match[1], re.M|re.I)
     web = re.search(r'^ ip https ssl-server-policy (\S+)$', config, re.M|re.I)
-    require(re.search(r'^ ip https enable$', config, re.M), 'HTTPS is not enabled')
-    result = {'vpn':vpn[1] if vpn else None, 'web':web[1] if web else None, 'http':bool(re.search(r'^ ip http enable$',config,re.M))}
+    if manages_https(entry):
+        require(re.search(r'^ ip https enable$', config, re.M), 'HTTPS is not enabled')
+    result = {'vpn':vpn[1] if vpn else None, 'web':web[1] if web and manages_https(entry) else None, 'http':bool(re.search(r'^ ip http enable$',config,re.M))}
     for value in (result['vpn'], result['web']):
         require(value is None or SAFE.fullmatch(value), 'Unsupported policy name')
     return result
 
 
 def names_for(router, sha):
+    require(isinstance(router, str) and TARGET_ID.fullmatch(router), 'Invalid deployment target id')
     suffix = sha[:16]
     return {'domain':f'ua-{router}-{suffix}', 'key':f'uk-{router}-{suffix}', 'vpn':f'ut-{router}-{suffix}', 'web':f'uw-{router}-{suffix}'}
 
@@ -308,7 +358,7 @@ class RouterCLI:
         self.confirmed_remove('undo pki domain '+domain,r'Confirm to delete the CA certificates\?')
 
     def remove_key(self, key):
-        require(re.fullmatch(r'uk-r[12]d?-[0-9a-f]{16}|unit-r2-vpn-20261207',key), 'Refuse to delete an unowned or default SSH key')
+        require(re.fullmatch(r'uk-[a-z][a-z0-9_-]{0,7}-[0-9a-f]{16}|unit-r2-vpn-20261207',key), 'Refuse to delete an unowned or default SSH key')
         self.confirmed_remove('public-key local destroy rsa name '+key,r'Confirm to destroy the key pair\?')
         require(not re.search(r'(?im)^\s*Key name\s*:',self.run('display public-key local rsa public name '+key)), 'Old private key still exists')
 
@@ -413,6 +463,7 @@ def has_reference(config, name):
 
 def cleanup_candidates(config, router, active, legacy=False):
     """Build only unreferenced, owned objects; never infer ownership from age."""
+    require(isinstance(router, str) and TARGET_ID.fullmatch(router), 'Invalid cleanup target id')
     candidates=[];retained=[]
     for domain in re.findall(r'(?m)^pki domain (ua-'+re.escape(router)+r'-[0-9a-f]{16})$',config):
         if domain!=active['domain']:candidates.append(names_for(router,domain.rsplit('-',1)[1]))
@@ -636,13 +687,15 @@ def deploy(router, entry, bundle, settings, cli_factory=RouterCLI):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',default='/etc/h3c-acme/routers.json')
-    parser.add_argument('--router',choices=['r1','r1d','r2','r2d','all'],default='all',help='Deployment target; d selects the independent Dynu gateway')
+    parser.add_argument('--router',default='all',help='Configured deployment target id, or all')
     parser.add_argument('--apply',action='store_true')
     parser.add_argument('--audit',action='store_true',help='Read-only TLS and saved-configuration check')
     args=parser.parse_args()
     require(not(args.apply and args.audit),'Choose apply or audit')
     path=Path(args.config)
     settings=json.loads(path.read_text())
+    require(isinstance(settings.get('routers'),dict) and len(settings['routers'])<=32,'Invalid or oversized deployment target list')
+    require(args.router=='all' or (isinstance(args.router,str) and TARGET_ID.fullmatch(args.router) and args.router!='all' and args.router in settings['routers']),'Unknown deployment target')
     if args.apply:
         require(os.name=='posix' and os.geteuid()==0,'Application requires root on N1')
         require(path.stat().st_mode & 0o077 == 0,'Private router config must have mode 600')
@@ -659,6 +712,18 @@ def main():
             if args.router not in ('all',router):
                 continue
             try:
+                require(isinstance(router,str) and TARGET_ID.fullmatch(router) and router!='all','Invalid deployment target id')
+                configured_enabled=entry.get('enabled',router in TARGETS and 'adapter' not in entry)
+                require(type(configured_enabled) is bool,'Target enabled flag must be boolean')
+                if not configured_enabled:
+                    if args.apply:
+                        raise GuardError('Target is disabled; enable it only after a successful read-only audit')
+                    if not args.audit:
+                        print(json.dumps({'router':router,'state':'disabled'},ensure_ascii=False))
+                        continue
+                    if entry.get('adapter') and entry.get('adapter_reviewed') is not True:
+                        print(json.dumps({'router':router,'state':'adapter-review-required'},ensure_ascii=False))
+                        continue
                 validate_target(router,entry)
                 bundle=validate_bundle(entry,settings['ca_bundle'],settings.get('openssl','openssl'))
                 if args.audit:

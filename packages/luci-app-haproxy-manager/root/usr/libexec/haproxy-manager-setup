@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+mkdir -p /etc/haproxy-manager
+chmod 700 /etc/haproxy-manager
+chmod 600 /etc/haproxy-manager/settings.json
+# Fresh installs stay stopped. Applying an enabled listener enables boot start.
+rm -f /tmp/luci-indexcache
+rm -rf /tmp/luci-modulecache
+/etc/init.d/rpcd reload

@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+import importlib.util,json,sys
+spec=importlib.util.spec_from_file_location('manager','/usr/libexec/haproxy-manager.py')
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+if sys.argv[1]=='list':
+ print(json.dumps({'status':{},'apply':{'config':''},'reload':{}}))
+elif sys.argv[1]=='call':
+ try:
+  data=json.loads(sys.stdin.read(65537) or '{}')
+  if sys.argv[2]=='status': result=m.status()
+  elif sys.argv[2]=='apply': result=m.apply(json.loads(data['config']))
+  elif sys.argv[2]=='reload': result=m.apply(None)
+  else: raise ValueError('Unsupported method')
+ except Exception as e: result={'error':str(e)[:800]}
+ print(json.dumps(result,ensure_ascii=False))

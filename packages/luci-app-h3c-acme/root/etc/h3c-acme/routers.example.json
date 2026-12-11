@@ -6,6 +6,9 @@
   "openssl": "/usr/bin/openssl",
   "routers": {
     "r1": {
+      "enabled": false,
+      "adapter_reviewed": true,
+      "adapter": "comware-sslvpn-v1",
       "host": "192.168.18.18",
       "username": "netadmin",
       "password": "REPLACE_PRIVATELY",
@@ -29,6 +32,9 @@
       "acme_config": "/etc/acme/vpn1.zjbridgegroup.com/vpn1.zjbridgegroup.com.conf"
     },
     "r1d": {
+      "enabled": false,
+      "adapter_reviewed": true,
+      "adapter": "comware-sslvpn-v1",
       "host": "192.168.18.18",
       "username": "netadmin",
       "password": "REPLACE_PRIVATELY",
@@ -52,6 +58,9 @@
       "acme_config": "/etc/acme/oa1.opik.net/oa1.opik.net.conf"
     },
     "r2": {
+      "enabled": false,
+      "adapter_reviewed": true,
+      "adapter": "comware-sslvpn-v1",
       "host": "192.168.18.2",
       "username": "admin",
       "password": "REPLACE_PRIVATELY",
@@ -74,6 +83,9 @@
       "acme_config": "/etc/acme/vpn3.zjbridgegroup.com/vpn3.zjbridgegroup.com.conf"
     },
     "r2d": {
+      "enabled": false,
+      "adapter_reviewed": true,
+      "adapter": "comware-sslvpn-v1",
       "host": "192.168.18.2",
       "username": "admin",
       "password": "REPLACE_PRIVATELY",

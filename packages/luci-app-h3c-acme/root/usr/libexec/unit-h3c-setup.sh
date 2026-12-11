@@ -3,10 +3,6 @@ set -eu
 umask 077
 mkdir -p /etc/h3c-acme/state
 chmod 700 /etc/h3c-acme /etc/h3c-acme/state
-for target in r1 r1d r2 r2d; do
- mkdir -p "/etc/acme/accounts/$target"
- chmod 700 "/etc/acme/accounts/$target"
-done
 mkdir -p /etc/acme/curl
 if [ ! -f /etc/acme/curl/.curlrc ]; then
  printf 'connect-timeout = 10\nmax-time = 45\nipv4\n' > /etc/acme/curl/.curlrc
@@ -16,8 +12,14 @@ if [ ! -f /etc/h3c-acme/routers.json ]; then
 fi
 chmod 600 /etc/h3c-acme/routers.json
 python3 - <<'PY'
-import json,pathlib,os
-for router in ('r1','r1d','r2','r2d'):
+import json,pathlib,re
+config=json.loads(pathlib.Path('/etc/h3c-acme/routers.json').read_text())
+routers=config.get('routers')
+if not isinstance(routers,dict) or len(routers)>32:raise SystemExit('Invalid H3C target list')
+for router in routers:
+ if not isinstance(router,str) or router=='all' or not re.fullmatch(r'[a-z][a-z0-9_-]{0,7}',router):raise SystemExit('Invalid H3C target id')
+ account=pathlib.Path('/etc/acme/accounts')/router
+ account.mkdir(mode=0o700,parents=True,exist_ok=True);account.chmod(0o700)
  p=pathlib.Path('/etc/h3c-acme/state')/router
  try:s=json.loads((p/'status.json').read_text())
  except (OSError,ValueError):continue
