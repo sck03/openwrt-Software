@@ -48,7 +48,7 @@ for path in work.rglob('*'):
         raise SystemExit('Private PEM unexpectedly included in build payload: ' + str(path.relative_to(work)))
 key = bundle / 'keys/unit-socat-local.pem'
 info = {'source_commit': sys.argv[4], 'built_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        'apk_tools': '3.0.11', 'apk_compatibility': '3.0.0_pre1', 'architecture': 'noarch',
+        'apk_tools': '3.0.12', 'apk_compatibility': '3.0.0_pre1', 'architecture': 'noarch',
         'signing_mode': sys.argv[3], 'public_key_sha256': hashlib.sha256(key.read_bytes()).hexdigest(),
         'packages': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((bundle/'dist').glob('*.apk'))}}
 (bundle/'BUILD-INFO.json').write_text(json.dumps(info, indent=2)+'\n', encoding='utf-8')

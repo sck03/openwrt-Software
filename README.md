@@ -1,11 +1,12 @@
 # OpenWrt 软件与恢复材料
 
-保存本网络使用的 Socat 中文界面、H3C 证书部署界面及可重新构建的源码。实测平台：N1，OpenWrt 25.12-SNAPSHOT，APK 3.0.5，aarch64；H3C R1/R2 为 Comware 7.1.064 R6749P43。APK 中的界面和脚本为 noarch，但依赖包必须与目标固件匹配。
+保存本网络使用的 Socat 中文界面、通用 HAProxy 代理、H3C 证书部署界面及可重新构建的源码。GitHub Actions 可构建上述四个 noarch APK。实测平台：N1，OpenWrt 25.12-SNAPSHOT，APK 3.0.5，aarch64；H3C R1/R2 为 Comware 7.1.064 R6749P43。插件界面与脚本为 noarch，但依赖包必须与目标固件匹配。
 
 | 组件 | 成品 | 来源与用途 |
 |---|---|---|
 | Socat界面 | `dist/luci-app-socat-20260322-r1.apk` | 固定版本的 Lienol 开源源码，本地打包，默认不开启转发 |
 | Socat简体中文 | `dist/luci-i18n-socat-zh-cn-20260322-r1.apk` | 同一源码的翻译，附PO到LMO转换脚本 |
+| 通用 HAProxy 代理 | Actions 本次构建的 `luci-app-haproxy-manager` APK | **服务 → HAProxy 代理**；多条 HTTP/HTTPS 反向代理与 TCP 转发，独立管理实例，不接管固件已有 HAProxy；新装默认关闭。详见 [HAProxy 管理说明](docs/HAPROXY.md) |
 | H3C证书部署 | Actions 本次构建的 `luci-app-h3c-acme` APK | 本仓库自定义扩展；可配置多个目标，当前仅支持经核验的 Comware SSL-VPN 适配器 |
 | ACME签发界面 | 从固件软件源安装 `luci-app-acme` / `luci-i18n-acme-zh-cn` | 使用OpenWrt现有组件，不重复实现证书签发 |
 
@@ -15,7 +16,7 @@ H3C扩展**不是H3C官方插件，也不承诺兼容任意 H3C 型号/Comware �
 
 ## 重新安装
 
-先阅读[恢复步骤](docs/RECOVERY.md)。下载仓库源码归档并解压到旁路由后，在仓库目录执行：
+先阅读[恢复步骤](docs/RECOVERY.md)。Actions 当前生成四个适用于 APK3 的 noarch 插件包；优先下载同次构建的完整安装归档，解压到旁路由后执行：
 
 ```sh
 apk add luci-app-acme luci-i18n-acme-zh-cn
@@ -56,7 +57,7 @@ python3 /usr/libexec/unit-h3c-patch-acme-ui.py
 
 `keys/` 目录是公开验签材料，见 [公钥说明](keys/README.md)，没有服务器证书私钥。源码归档内 `dist/` 是初次发布的成品，Actions 新构建请从 Releases 或 Artifacts 下载完整安装归档。
 
-要求Linux/OpenWrt、Python3，以及提供`mkpkg`且支持APK3兼容输出的`apk`构建工具。已实测apk-tools 3.0.11 builder输出`--compat 3.0.0_pre1`的包可由目标APK3.0.5验签安装。**无需升级旁路由上的系统apk**；builder可放在独立目录，设置`APK_BUILDER`。
+要求Linux/OpenWrt、Python3，以及提供`mkpkg`且支持APK3兼容输出的`apk`构建工具。Actions 当前改用 apk-tools 3.0.12，并以`--compat 3.0.0_pre1`生成兼容输出；每次构建均会验签和解包检查。原 N1 APK3.0.5 实测记录来自 apk-tools 3.0.11，升级后的包仍须按新构建归档和现场维护步骤逐次验收。**无需升级旁路由上的系统apk**；builder可放在独立目录，设置`APK_BUILDER`。
 
 ```sh
 # 私钥放在仓库以外；不要覆盖已有密钥。
@@ -82,4 +83,6 @@ python3 -B -m unittest discover -s tests -v
 
 ## HAProxy 通用代理
 
-新增 `luci-app-haproxy-manager`：服务 → HAProxy 代理，可管理多条 HTTP/HTTPS 反向代理和 TCP 转发，独立于固件原有实例。支持 ACME 续期刷新、端口冲突检查与应用失败回退，新装默认关闭。使用和限制见 [HAProxy 管理说明](docs/HAPROXY.md)。
+仓库提供 luci-app-haproxy-manager：进入 **服务 → HAProxy 代理**，可配置多条 HTTP/HTTPS 反向代理及 TCP 转发规则；每条规则有独立的监听地址/端口、后端、启用状态和健康检查，可关联 ACME 证书。插件运行自己的 HAProxy 实例，不接管或覆盖固件已有服务；新装默认关闭，也不会自动生成上级 H3C 的 NAT 映射。
+
+保存时会检查规则、监听端口冲突、证书和 HAProxy 配置；应用失败会回退上一份配置。首次配置、证书格式、故障处理、已知限制和 NAT 配置边界见 [HAProxy 管理说明](docs/HAPROXY.md)。公网入口仍需在上级路由器单独配置对应的 NAT/防火墙映射。

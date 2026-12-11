@@ -15,7 +15,7 @@ on:
     branches: ['main']
     tags: ['plugins-v*']
   pull_request:
-    paths: ['packages/**', 'scripts/**', 'tests/**', '.github/workflows/**', 'keys/**']
+    paths: ['packages/**', 'scripts/**', 'tests/**', 'docs/**', 'README.md', '.github/workflows/**', 'keys/**']
 
 permissions:
   contents: read
@@ -26,15 +26,20 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
       tag: ${{ steps.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+      - name: Verify stable Node.js toolchain
+        run: test "$(node --version)" = "v26.15.0"
       - name: Validate release request
         id: plan
         env:
@@ -55,12 +60,16 @@ jobs:
             [[ "$tag" =~ ^plugins-v[0-9][A-Za-z0-9._-]*$ ]] || { echo 'Invalid release tag'; exit 1; }
           fi
           printf 'publish=%s\ntag=%s\n' "$publish" "$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.15.3
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends build-essential meson ninja-build pkg-config libssl-dev zlib1g-dev libzstd-dev python3-venv
-          /usr/bin/python3 -m venv "$RUNNER_TEMP/check-env"
-          "$RUNNER_TEMP/check-env/bin/pip" install cryptography==48.0.0 paramiko==4.0.0
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev zlib1g-dev libzstd-dev
+          python -m venv "$RUNNER_TEMP/check-env"
+          "$RUNNER_TEMP/check-env/bin/python" -m pip install --upgrade pip==26.3.1
+          "$RUNNER_TEMP/check-env/bin/python" -m pip install cryptography==51.0.1 paramiko==5.1.0 meson==1.12.1 ninja==1.13.2
           echo "$RUNNER_TEMP/check-env/bin" >> "$GITHUB_PATH"
       - name: Check source and deployment regression tests
         run: python3 scripts/check-source.py
@@ -72,7 +81,7 @@ jobs:
         run: |
           APK_BUILDER="$RUNNER_TEMP/apk-tools/apk" OUTPUT_DIR="$RUNNER_TEMP/artifacts" sh scripts/ci-build.sh
           cat "$RUNNER_TEMP/artifacts/RELEASE-NOTES.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openwrt-plugins-apk
           path: ${{ runner.temp }}/artifacts/
@@ -82,12 +91,12 @@ jobs:
   release:
     needs: build
     if: needs.build.outputs.publish == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openwrt-plugins-apk
           path: artifacts

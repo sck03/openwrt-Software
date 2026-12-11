@@ -1,6 +1,6 @@
 # 在 GitHub 生成和发布插件
 
-仓库包含直接 APK 构建脚本和 `.github/workflows/build-release.yml` 工作流。无需旁路由参与构建，也不用在 GitHub 保存路由器口令、DNS Token 或服务器证书私钥。当前输出四个 noarch APK，目标为支持 APK3 的 OpenWrt；不生成整机固件或旧版 IPK。
+仓库包含直接 APK 构建脚本和 `.github/workflows/build-release.yml` 工作流。无需旁路由参与构建，也不用在 GitHub 保存路由器口令、DNS Token 或服务器证书私钥。当前输出四个 noarch APK，目标为支持 APK3 的 OpenWrt；四包中包含 Socat、简体中文、通用 HAProxy 与 H3C 证书部署插件，不生成整机固件或旧版 IPK。
 
 ## 手动构建 / 发布
 
@@ -9,7 +9,7 @@
 3. 要发布到 Releases，勾选 `publish`，填写新标签，例如 `plugins-v20261208-1`。已存在的 Release 不覆盖，更新时使用新标签。
 4. 也可推送 `plugins-v*` 标签自动构建发布。PR 会构建和验证，但不会发布。
 
-工作流先检查源码和部署回归用例，再下载固定 `apk-tools 3.0.11` 源码、核对 SHA-256 并编译，随后构建四个 APK，验证签名并解包检查，最后生成下载包。发布任务只能在构建成功后运行。
+以下版本以 2026-12-11 核验到的最新稳定版为准：GitHub Actions（checkout v7.0.1、setup-node v7.2.0、setup-python v7.1.0、upload-artifact v7.0.2、download-artifact v8.0.2；均按提交 SHA 固定）、Ubuntu 26.04、Node.js 26.15.0（当前稳定 LTS，供构建脚本使用）、Python 3.15.3、pip 26.3.1、cryptography 51.0.1、Paramiko 5.1.0、Meson 1.12.1、Ninja 1.13.2 和 apk-tools 3.0.12。GitHub 的 JavaScript Actions 按其官方 action.yml 声明使用受支持的 Node 24 action runtime；这是 Actions 内部运行时，与 workflow 安装供脚本调用的 Node 26.15.0 工具链分开。工作流先检查源码和部署回归用例，再下载固定 apk-tools 源码、核对 SHA-256 并编译，随后构建四个 APK，验证签名并解包检查，最后生成下载包。发布任务只能在构建成功后运行。
 
 ## 下载和安装
 

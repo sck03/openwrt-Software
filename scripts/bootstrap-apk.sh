@@ -5,9 +5,9 @@ set -eu
 dest=$1
 [ ! -e "$dest" ] || { echo 'Builder directory must be new' >&2; exit 1; }
 mkdir -p "$dest/source"
-url=https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.11.tar.gz
+url=https://distfiles.alpinelinux.org/distfiles/edge/apk-tools-v3.0.12.tar.gz
 curl --fail --location --retry 3 --connect-timeout 20 --max-time 180 "$url" -o "$dest/source.tar.gz"
-printf '%s  %s\n' 6098fed5888a392bf5337a728a78ce1707a28cf9ec2650f078e29f21e9bc926f "$dest/source.tar.gz" | sha256sum -c -
+printf '%s  %s\n' 23c761663a0a754a599b3fbf99624364522aed19f0d08439658d7938234de81d "$dest/source.tar.gz" | sha256sum -c -
 tar -xzf "$dest/source.tar.gz" -C "$dest/source" --strip-components=1
 meson setup "$dest/build" "$dest/source" --default-library=static \
  -Ddocs=disabled -Dhelp=disabled -Dtests=disabled -Dlua=disabled -Dpython=disabled -Dzstd=enabled
