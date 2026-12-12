@@ -1,10 +1,18 @@
-#!/bin/sh
-# Publish only an active service address from this WAN's isolated IPv6 interface.
-set -eu
-case "${1:-}" in 1|2|3) wan="$1";; *) exit 2;; esac
-status="$(ubus call "network.interface.unit_wan${wan}_v6" status)"
-[ "$(printf '%s' "$status" | jsonfilter -e '@.up')" = true ] || exit 1
-ipaddr="$(printf '%s' "$status" | jsonfilter -e '@["ipv6-address"][0].address')"
-preferred="$(printf '%s' "$status" | jsonfilter -e '@["ipv6-address"][0].preferred')"
-[ "${preferred:-0}" -gt 0 ] || exit 1
-case "$ipaddr" in 2*|3*) printf '%s\n' "$ipaddr";; *) exit 1;; esac
+#!/usr/bin/python3
+"""Read this WAN's active global service address, including during renumbering."""
+import ipaddress,json,subprocess,sys
+GLOBAL=ipaddress.ip_network('2000::/3')
+def select_address(status):
+ if status.get('up') is not True:raise ValueError('IPv6 interface is not ready')
+ for entry in status.get('ipv6-address',[]):
+  try:address=ipaddress.ip_address(entry['address'])
+  except (KeyError,ValueError,TypeError):continue
+  if address.version==6 and address in GLOBAL and entry.get('preferred',0)>0 and entry.get('valid',0)>0:return str(address)
+ raise ValueError('No preferred global IPv6 service address')
+def main():
+ if len(sys.argv)!=2 or sys.argv[1] not in ('1','2','3'):raise SystemExit(2)
+ try:
+  result=subprocess.run(['ubus','call','network.interface.unit_wan'+sys.argv[1]+'_v6','status'],check=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=8)
+  print(select_address(json.loads(result.stdout)))
+ except (ValueError,TypeError,subprocess.SubprocessError):raise SystemExit(1)
+if __name__=='__main__':main()

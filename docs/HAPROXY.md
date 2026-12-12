@@ -38,4 +38,4 @@ GitHub Actions 会与其他插件一起生成签名 APK3 安装包。按 BUILD.m
 
 ## IPv6 监听
 
-20261212-r1 支持独立 IPv4/IPv6 监听和 IPv6 后端。IPv6 监听显式使用 v6only，同端口的 IPv4 与 IPv6 规则可共存。证书与访问策略沿用原域名。详见 [IPv6 部署说明](IPV6.md)。
+20261212-r2 支持独立 IPv4/IPv6 监听和 IPv6 后端。IPv6 监听显式使用 v6only，同端口的 IPv4 与 IPv6 规则可共存。证书与访问策略沿用原域名。详见 [IPv6 部署说明](IPV6.md)。
