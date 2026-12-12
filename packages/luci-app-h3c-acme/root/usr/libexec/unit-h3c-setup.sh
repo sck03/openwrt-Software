@@ -37,6 +37,7 @@ if ! cmp -s "$tmp" /etc/crontabs/root; then
 fi
 python3 /usr/libexec/unit-h3c-patch-acme-ui.py || logger -t h3c-acme 'ACME view version unsupported: DDNS candidate filtering was not applied'
 python3 /usr/libexec/unit-h3c-patch-acme-runtime.py || logger -t h3c-acme 'ACME hook version unsupported: isolated job lock support was not applied'
+python3 /usr/libexec/unit-ddns-ipv6-fix.py || logger -t h3c-acme 'Custom Dynu provider layout unsupported: IPv6 success matching unchanged'
 rm -f /tmp/luci-indexcache /tmp/luci-indexcache.json
 /etc/init.d/rpcd reload
 printf '%s\n' 'Installed. Sign in to LuCI again to load the new ACL. Fresh installations remain disabled until private configuration and router acceptance are complete.'

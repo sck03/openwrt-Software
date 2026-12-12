@@ -9,6 +9,28 @@ m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 def configuration():
  return {'revision':1,'enabled':True,'listeners':[{'id':'web','enabled':True,'mode':'http','bind':'127.0.0.1','port':18443,'backendHost':'192.0.2.10','backendPort':8080,'certificates':[],'gatePolicy':False,'healthPath':'/health'}]}
 class ManagerRegression(unittest.TestCase):
+ def test_ipv4_and_ipv6_listeners_share_port_without_overlapping_wildcards(self):
+  c=configuration();c['listeners'].append(dict(c['listeners'][0],id='v6',bind='::'))
+  m.validate(c)
+  c['listeners'].append(dict(c['listeners'][0],id='v6_specific',bind='2001:db8::1'))
+  with self.assertRaisesRegex(ValueError,'冲突'):m.validate(c)
+  c=configuration();c['listeners'][0]['bind']='::ffff:127.0.0.1'
+  with self.assertRaises(ValueError):m.validate(c)
+ def test_ipv6_build_uses_v6only_and_brackets_backend_and_health_host(self):
+  c=configuration();c['listeners'][0].update(bind='::',backendHost='2001:db8::10')
+  with tempfile.TemporaryDirectory() as folder,patch.object(m,'BASE',Path(folder)),patch.object(m,'command'):
+   stage,_,_=m.build(m.validate(c));text=(stage/'haproxy.cfg').read_text()
+   self.assertIn('bind [::]:18443 v6only',text)
+   self.assertIn('server target [2001:db8::10]:8080 check',text)
+   self.assertIn('hdr Host [2001:db8::10]:8080',text)
+ def test_ipv6_port_check_uses_separate_family_and_v6only(self):
+  c=configuration();c['listeners'][0]['bind']='::'
+  with patch.object(m,'running',return_value=False),patch.object(m.socket,'socket') as factory:
+   sock=factory.return_value.__enter__.return_value;sock.family=m.socket.AF_INET6
+   m.check_ports(c)
+   factory.assert_called_once_with(m.socket.AF_INET6,m.socket.SOCK_STREAM)
+   sock.setsockopt.assert_called_once_with(m.socket.IPPROTO_IPV6,m.socket.IPV6_V6ONLY,1)
+   sock.bind.assert_called_once_with(('::',18443))
  def test_status_lists_actual_certificate_dns_names(self):
   domain='primary.example.com'
   details='subject=CN = '+domain+'\nX509v3 Subject Alternative Name:\n    DNS:'+domain+', DNS:backup.example.com, URI:https://example.net/DNS:ignored.example.net\n'

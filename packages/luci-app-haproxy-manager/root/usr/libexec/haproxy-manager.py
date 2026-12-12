@@ -29,7 +29,7 @@ def running():
 def validate(c):
  if not isinstance(c,dict) or set(c)!={'revision','enabled','listeners'} or type(c['enabled']) is not bool or type(c['revision']) is not int or c['revision']<1:raise ValueError('配置结构或版本无效')
  if not isinstance(c['listeners'],list) or len(c['listeners'])>32:raise ValueError('最多支持32条规则')
- seen=set();ports=set();groups={}
+ seen=set();listeners=[];groups={}
  for x in c['listeners']:
   keys={'id','enabled','mode','bind','port','backendHost','backendPort','certificates','gatePolicy','healthPath'}
   if not isinstance(x,dict) or set(x)!=keys:raise ValueError('规则字段不完整')
@@ -38,11 +38,13 @@ def validate(c):
   if type(x['enabled']) is not bool or type(x['gatePolicy']) is not bool or x['mode'] not in ('https','http','tcp'):raise ValueError('规则类型无效')
   for p in ('port','backendPort'):
    if type(x[p]) is not int or not 1<=x[p]<=65535:raise ValueError('端口范围为1–65535')
-  bind=ipaddress.IPv4Address(x['bind']);backend=ipaddress.IPv4Address(x['backendHost'])
+  bind=ipaddress.ip_address(x['bind']);backend=ipaddress.ip_address(x['backendHost'])
+  if '%' in x['bind'] or '%' in x['backendHost'] or getattr(bind,'ipv4_mapped',None) or getattr(backend,'ipv4_mapped',None):raise ValueError('请使用独立的IPv4或IPv6地址，不支持作用域后缀或IPv4映射地址')
   if bind.is_multicast or backend.is_unspecified or backend.is_multicast:raise ValueError('监听或后端地址无效')
   if x['enabled']:
-   if x['port'] in ports:raise ValueError('启用规则的监听端口不能重复')
-   ports.add(x['port'])
+   for address,port in listeners:
+    if port==x['port'] and address.version==bind.version and (address==bind or address.is_unspecified or bind.is_unspecified):raise ValueError('启用规则的监听地址和端口冲突')
+   listeners.append((bind,x['port']))
   if x['gatePolicy'] and x['mode']!='https':raise ValueError('道闸策略必须使用HTTPS入口')
   if not isinstance(x['healthPath'],str):raise ValueError('健康检查路径必须是字符串')
   if x['healthPath'] and not re.fullmatch(r'/[A-Za-z0-9/_.,~-]{0,255}',x['healthPath']):raise ValueError('健康检查只能填写不带参数的URL路径')
@@ -70,6 +72,9 @@ def check_certificate(cert,key,hosts,out):
  private_pem=command(['openssl','pkey','-in',str(key)]).encode()
  out.write_bytes(b'\n'.join(chain)+b'\n'+private_pem);out.chmod(0o600)
 
+def endpoint(host,port):
+ return ('['+host+']' if ipaddress.ip_address(host).version==6 else host)+':'+str(port)
+
 def build(c):
  BASE.mkdir(mode=0o700,parents=True,exist_ok=True)
  stage=Path(tempfile.mkdtemp(prefix='generation-',dir=BASE)); warnings=[]; certdata={}
@@ -91,7 +96,8 @@ def build(c):
     if not crts:raise ValueError(name+'：没有可用证书，请先在ACME页面签发')
     certlist=stage/(name+'-certs.txt');certlist.write_text('\n'.join(dict.fromkeys(crts))+'\n')
    lines+=['','frontend fm_'+name,'  mode '+('tcp' if mode=='tcp' else 'http')]
-   bind='  bind '+x['bind']+':'+str(port)
+   bind='  bind '+endpoint(x['bind'],port)
+   if ipaddress.ip_address(x['bind']).version==6:bind+=' v6only'
    if mode=='https':bind+=' ssl crt-list '+str(certlist)+' strict-sni alpn h2,http/1.1'
    lines.append(bind)
    if mode=='https':
@@ -104,9 +110,9 @@ def build(c):
    lines+=['  default_backend bm_'+name,'','backend bm_'+name,'  mode '+('tcp' if mode=='tcp' else 'http')]
    health='/health/ready' if x['gatePolicy'] else x['healthPath']
    if health and mode!='tcp':
-    lines+=['  option httpchk','  http-check send meth GET uri '+health+' ver HTTP/1.1 hdr Host '+x['backendHost']+':'+str(x['backendPort']),'  http-check expect status 200']
+    lines+=['  option httpchk','  http-check send meth GET uri '+health+' ver HTTP/1.1 hdr Host '+endpoint(x['backendHost'],x['backendPort']),'  http-check expect status 200']
     if x['gatePolicy']:lines+=['  http-check expect string "direct-video-tunnel-no-video-v1"']
-   lines+=['  server target '+x['backendHost']+':'+str(x['backendPort'])+' check inter 10s fall 2 rise 2']
+   lines+=['  server target '+endpoint(x['backendHost'],x['backendPort'])+' check inter 10s fall 2 rise 2']
   (stage/'haproxy.cfg').write_text('\n'.join(lines)+'\n')
   command(['/usr/sbin/haproxy','-c','-f',str(stage/'haproxy.cfg')])
   digest=hashlib.sha256(json.dumps([c,certdata],sort_keys=True).encode()).hexdigest()
@@ -123,7 +129,8 @@ def check_ports(c):
  owned={(x['bind'],x['port']) for x in active().get('config',{}).get('listeners',[]) if x['enabled']} if running() else set()
  for x in c['listeners']:
   if not x['enabled'] or (x['bind'],x['port']) in owned:continue
-  with socket.socket() as sock:
+  with socket.socket(socket.AF_INET6 if ipaddress.ip_address(x['bind']).version==6 else socket.AF_INET,socket.SOCK_STREAM) as sock:
+   if sock.family==socket.AF_INET6:sock.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
    try:sock.bind((x['bind'],x['port']))
    except OSError:raise ValueError('监听端口被其他服务占用或地址不存在：'+x['bind']+':'+str(x['port']))
 def cleanup():

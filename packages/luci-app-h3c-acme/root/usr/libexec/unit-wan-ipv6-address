@@ -1,0 +1,10 @@
+#!/bin/sh
+# Publish only an active service address from this WAN's isolated IPv6 interface.
+set -eu
+case "${1:-}" in 1|2|3) wan="$1";; *) exit 2;; esac
+status="$(ubus call "network.interface.unit_wan${wan}_v6" status)"
+[ "$(printf '%s' "$status" | jsonfilter -e '@.up')" = true ] || exit 1
+ipaddr="$(printf '%s' "$status" | jsonfilter -e '@["ipv6-address"][0].address')"
+preferred="$(printf '%s' "$status" | jsonfilter -e '@["ipv6-address"][0].preferred')"
+[ "${preferred:-0}" -gt 0 ] || exit 1
+case "$ipaddr" in 2*|3*) printf '%s\n' "$ipaddr";; *) exit 1;; esac

@@ -35,3 +35,7 @@ HTTPS 入口要求 Host 和 SNI 属于配置的域名集合；非 443 端口的 
 GitHub Actions 会与其他插件一起生成签名 APK3 安装包。按 BUILD.md 使用同次构建的验签公钥。支持现有 opkg 固件构建流程的 Makefile 也包含在源码中，但自动发布只生成 APK3，未宣称已验证 IPK。
 
 备份 settings.json 和 /etc/acme 的私密材料；恢复后先校验并应用。首次安装默认没有任何现场地址、域名、证书或账号。
+
+## IPv6 监听
+
+20261212-r1 支持独立 IPv4/IPv6 监听和 IPv6 后端。IPv6 监听显式使用 v6only，同端口的 IPv4 与 IPv6 规则可共存。证书与访问策略沿用原域名。详见 [IPv6 部署说明](IPV6.md)。
