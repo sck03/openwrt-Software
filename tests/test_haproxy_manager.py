@@ -9,6 +9,14 @@ m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 def configuration():
  return {'revision':1,'enabled':True,'listeners':[{'id':'web','enabled':True,'mode':'http','bind':'127.0.0.1','port':18443,'backendHost':'192.0.2.10','backendPort':8080,'certificates':[],'gatePolicy':False,'healthPath':'/health'}]}
 class ManagerRegression(unittest.TestCase):
+ def test_status_lists_actual_certificate_dns_names(self):
+  domain='primary.example.com'
+  details='subject=CN = '+domain+'\nX509v3 Subject Alternative Name:\n    DNS:'+domain+', DNS:backup.example.com, URI:https://example.net/DNS:ignored.example.net\n'
+  with patch.object(m,'load',return_value={'listeners':[]}),patch.object(m,'active',return_value={'certificates':{domain:'digest'}}),patch.object(m,'running',return_value=False),patch.object(m,'command',return_value=details) as command:
+   self.assertEqual(m.status()['certificates'],[{'domain':domain,'details':details,'dnsNames':[domain,'backup.example.com']}])
+   self.assertEqual(command.call_args.args[0][-2:],['-ext','subjectAltName'])
+   command.side_effect=ValueError('missing certificate')
+   self.assertEqual(m.status()['certificates'],[{'domain':domain,'details':'证书状态不可用','dnsNames':[]}])
  def test_reject_conflicting_ports_and_non_https_gate(self):
   c=configuration();c['listeners'].append(dict(c['listeners'][0],id='second'))
   with self.assertRaises(ValueError):m.validate(c)

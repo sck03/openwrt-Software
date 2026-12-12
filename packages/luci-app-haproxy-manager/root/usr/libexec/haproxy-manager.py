@@ -197,9 +197,12 @@ def status():
   rows.append({'id':x['id'],'backendReachable':reachable})
  certificates=[]
  for domain in a.get('certificates',{}):
-  try:details=command(['openssl','x509','-in',str(BASE/'current'/(domain+'.pem')),'-noout','-subject','-issuer','-dates','-fingerprint','-sha256'])
+  try:
+   details=command(['openssl','x509','-in',str(BASE/'current'/(domain+'.pem')),'-noout','-subject','-issuer','-dates','-fingerprint','-sha256','-ext','subjectAltName'])
   except Exception:details='证书状态不可用'
-  certificates.append({'domain':domain,'details':details})
+  san=details.partition('X509v3 Subject Alternative Name:')[2]
+  names=list(dict.fromkeys(re.findall(r'(?:^|[,\n])\s*DNS:([^,\s]+)',san)))
+  certificates.append({'domain':domain,'details':details,'dnsNames':names})
  return {'config':c,'running':running() and ready(BASE/'current'),'rules':rows,'warnings':a.get('warnings',[]),'certificates':certificates,'activeRevision':a.get('config',{}).get('revision'),'service':'haproxy-manager'}
 if __name__=='__main__':
  try:

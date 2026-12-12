@@ -1,18 +1,51 @@
 #!/usr/bin/python3
-import importlib.util,json,sys
-spec=importlib.util.spec_from_file_location('manager','/usr/libexec/unit-h3c-manager.py')
-m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
-if sys.argv[1]=='list':
- print(json.dumps({'status':{},'audit':{'target':''},'retry':{},'save_target':{'target':'','entry':{}},'set_enabled':{'enabled':True},'set_target_enabled':{'target':'','enabled':True}}))
-elif sys.argv[1]=='call':
- method=sys.argv[2]
- try:data=json.loads(sys.stdin.readline() or '{}')
- except ValueError:data={}
- if method=='status':result=m.status()
- elif method=='audit':result=m.launch('audit',data.get('target') or None)
- elif method=='retry':result=m.launch('pending')
- elif method=='save_target':result=m.save_target(data.get('target'),data.get('entry'))
- elif method=='set_target_enabled' and isinstance(data.get('enabled'),bool):result=m.set_target_enabled(data.get('target'),data['enabled'])
- elif method=='set_enabled' and isinstance(data.get('enabled'),bool):result=m.set_enabled(data['enabled'])
- else:result={'error':'invalid-method-or-argument'}
- print(json.dumps(result,ensure_ascii=False))
+import importlib.util
+import json
+import sys
+
+METHODS = {'status': {}, 'audit': {'target': ''}, 'retry': {}, 'save_target': {'target': '', 'entry': {}},
+           'set_enabled': {'enabled': True}, 'set_target_enabled': {'target': '', 'enabled': True}}
+MAX_REQUEST = 32768
+
+
+def call(m, method, data):
+    if not isinstance(data, dict):
+        return {'error': '请求参数须为对象。'}
+    if method == 'status':
+        return m.status()
+    if method == 'audit' and isinstance(data.get('target', ''), str):
+        return m.launch('audit', data.get('target') or None)
+    if method == 'retry':
+        return m.launch('pending')
+    if method == 'save_target':
+        return m.save_target(data.get('target'), data.get('entry'))
+    if method == 'set_target_enabled' and type(data.get('enabled')) is bool:
+        return m.set_target_enabled(data.get('target'), data['enabled'])
+    if method == 'set_enabled' and type(data.get('enabled')) is bool:
+        return m.set_enabled(data['enabled'])
+    return {'error': '不支持的操作或无效参数。'}
+
+
+def main(args):
+    if args == ['list']:
+        return METHODS
+    if len(args) != 2 or args[0] != 'call' or args[1] not in METHODS:
+        return {'error': '不支持的操作。'}
+    raw = sys.stdin.buffer.readline(MAX_REQUEST + 1)
+    if len(raw) > MAX_REQUEST:
+        return {'error': '请求内容过长。'}
+    try:
+        data = json.loads(raw or b'{}')
+    except (ValueError, RecursionError):
+        return {'error': '请求不是有效的 JSON。'}
+    try:
+        spec = importlib.util.spec_from_file_location('manager', '/usr/libexec/unit-h3c-manager.py')
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return call(m, args[1], data)
+    except (KeyError, OSError, TypeError, ValueError):
+        return {'error': '无法读取本机配置或状态，请检查插件安装和配置。'}
+
+
+if __name__ == '__main__':
+    print(json.dumps(main(sys.argv[1:]), ensure_ascii=False))

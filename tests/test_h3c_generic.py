@@ -1,6 +1,6 @@
 import base64,datetime as dt,importlib.util,json,struct,sys,tempfile,types,unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 try:
  import fcntl
 except ImportError:
@@ -47,9 +47,16 @@ class GenericTargetTests(unittest.TestCase):
     self.assertFalse(saved['enabled'])
     if sys.platform!='win32':self.assertEqual((root/'accounts/branch1').stat().st_mode & 0o777,0o700)
     self.assertTrue(manager.set_target_enabled('branch1',True)['error'])
-    audit={'state':'audit-ok','target_signature':manager.target_signature(saved),'checked_at':dt.datetime.now(dt.timezone.utc).isoformat()}
-    manager.write(root/'runtime/branch1-audit.json',audit)
-    self.assertTrue(manager.set_target_enabled('branch1',True)['enabled'])
+    issued=dt.datetime.now(dt.timezone.utc)
+    audit={'state':'audit-ok','target_signature':manager.target_signature(saved),'certificate_sha256':'a'*64,'checked_at':issued.isoformat()}
+    with patch.object(manager,'leaf_sha',return_value='b'*64):
+     manager.write(root/'runtime/branch1-audit.json',audit)
+     self.assertIn('变化',manager.set_target_enabled('branch1',True)['error'])
+    with patch.object(manager,'leaf_sha',return_value='a'*64):
+     manager.write(root/'runtime/branch1-audit.json',{**audit,'checked_at':(issued-dt.timedelta(hours=25)).isoformat()})
+     self.assertIn('过期',manager.set_target_enabled('branch1',True)['error'])
+     manager.write(root/'runtime/branch1-audit.json',audit)
+     self.assertTrue(manager.set_target_enabled('branch1',True)['enabled'])
     self.assertTrue(json.loads(config.read_text())['routers']['branch1']['enabled'])
 
  def test_sensitive_update_pauses_and_invalidates_prior_audit_without_echoing_secrets(self):
@@ -77,5 +84,56 @@ class GenericTargetTests(unittest.TestCase):
    manager.validate_target_edit('all',target())
   self.assertIn('error',manager.save_target('branch1',{**target(),'cli':'display current-configuration'}))
   self.assertIn('error',manager.save_target('branch1',{**target(),'enabled':True}))
+
+ def test_default_certificate_paths_and_port_changes_require_a_fresh_pin(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);config=root/'routers.json'
+   manager.write(config,{'deployment_enabled':False,'state_dir':str(root/'state'),'routers':{}})
+   with patch.object(manager,'CONFIG',config),patch.object(manager,'LOCK',root/'lock'),patch.object(manager,'ACME_ACCOUNTS',root/'accounts'):
+    candidate=target()
+    for key in ('enabled','certificate','fullchain','private_key','acme_config'):candidate.pop(key)
+    self.assertTrue(manager.save_target('branch1',candidate)['saved'])
+    saved=manager.read(config)['routers']['branch1']
+    self.assertEqual(saved['ssh_port'],22)
+    self.assertEqual(saved['fullchain'],'/etc/ssl/acme/vpn.branch.example.fullchain.crt')
+    self.assertEqual(saved['acme_config'],'/etc/acme/vpn.branch.example/vpn.branch.example.conf')
+    self.assertEqual(manager.target_signature(saved),manager.target_signature(target()))
+    self.assertIn('地址/端口',manager.save_target('branch1',{'ssh_port':2222})['error'])
+    self.assertTrue(manager.save_target('branch1',{'ssh_port':2222,'host_key':candidate['host_key']})['saved'])
+    updated=manager.read(config)['routers']['branch1']
+    self.assertEqual((updated['ssh_port'],updated['enabled']),(2222,False))
+    self.assertNotEqual(manager.target_signature(saved),manager.target_signature(updated))
+    self.assertIn('算法',manager.save_target('branch1',{'host_key':{'type':'ssh-rsa','base64':ssh_pin()}})['error'])
+
+ def test_nonstandard_ssh_port_uses_the_correct_pinned_identity(self):
+  entry=target(ssh_port=2222)
+  client=Mock()
+  with patch('paramiko.SSHClient',return_value=client),patch.object(worker.RouterCLI,'receive'),patch.object(worker.RouterCLI,'run'):
+   worker.RouterCLI(entry)
+  self.assertEqual(client.get_host_keys.return_value.add.call_args.args[:2],('[192.0.2.31]:2222','ssh-ed25519'))
+  self.assertEqual(client.connect.call_args.kwargs['port'],2222)
+  self.assertFalse(client.connect.call_args.kwargs['look_for_keys'])
+
+ def test_read_only_audit_accepts_a_different_trusted_leaf_but_deploy_stays_strict(self):
+  entry=target()
+  body='#\nsslvpn gateway BRANCH_VPN\n ip address 0.0.0.0 port 11443\n ssl server-policy OLD_VPN\n service enable\n#\nreturn\n'
+  cli=Mock();cli.run.side_effect=[body,body,'Operation state: Up']
+  with patch.object(worker,'tls_fingerprint',return_value='older-trusted-leaf') as tls:
+   status=worker.audit_target('branch1',entry,{'sha256':'new-leaf'},'ca-bundle',lambda _:cli)
+   self.assertEqual(status['state'],'audit-ok');self.assertFalse(status['live_matches_certificate'])
+   self.assertEqual(tls.call_args.args,('192.0.2.31',11443,'vpn.branch.example','ca-bundle'))
+   self.assertEqual(status['save_commands'],0)
+   with self.assertRaises(worker.GuardError):worker.verify_live(entry,{'sha256':'new-leaf'},'ca-bundle')
+  self.assertTrue(all(call.args[0].startswith('display ') for call in cli.run.call_args_list))
+  cli.close.assert_called_once()
+
+ def test_audit_exit_zero_without_proof_never_unlocks_enable(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);config=root/'routers.json'
+   manager.write(config,{'state_dir':str(root/'state'),'routers':{'branch1':target()}})
+   with patch.object(manager,'CONFIG',config),patch.object(manager,'LOCK',root/'lock'),patch.object(manager,'RUNTIME',root/'runtime'),patch.object(manager,'leaf_sha',return_value='a'*64),patch.object(manager.subprocess,'run',return_value=types.SimpleNamespace(returncode=0,stdout='{}\n')):
+    self.assertEqual(manager.run('audit','branch1'),1)
+    record=manager.read(root/'runtime/branch1-audit.json')
+    self.assertEqual(record['state'],'audit-failed');self.assertNotIn('target_signature',record)
 
 if __name__=='__main__':unittest.main(verbosity=2)

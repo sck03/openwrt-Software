@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validated-bundle deployment for the two authorized Comware routers.
+"""Validated-bundle deployment for explicitly configured Comware targets.
 
 Default is offline certificate validation. --apply additionally requires an
 explicit deployment_enabled=true configuration and reviewed_import_adapter=true.
@@ -9,7 +9,6 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -18,6 +17,7 @@ import secrets
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 import warnings
@@ -27,6 +27,9 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from unit_h3c_targets import TARGET_ID, ssh_endpoint, target_signature, validate_profile
 
 ALLOWED = {
     'r1': ('192.168.18.18', ['vpn1.zjbridgegroup.com', 'vpn2.zjbridgegroup.com', 'oa1.opik.net', 'oa2.opik.net']),
@@ -42,8 +45,6 @@ PROMPT = re.compile(r'(?:^|\n)(?:<[^<>\r\n]{1,110}>|\[[^\[\]\r\n]{1,150}\])\s*$'
 ERROR = re.compile(r'Unrecognized command|Incomplete command|Too many parameters|Wrong parameter|Permission denied|Ambiguous command|Invalid command|Error:|Failed to', re.I)
 PEM = re.compile(rb'-----BEGIN CERTIFICATE-----\s+.*?-----END CERTIFICATE-----', re.S)
 SAFE = re.compile(r'[A-Za-z0-9_-]{1,31}\Z')
-TARGET_ID = re.compile(r'[a-z][a-z0-9_-]{0,7}\Z')
-DOMAIN = re.compile(r'(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
 
 
 class GuardError(RuntimeError):
@@ -172,17 +173,12 @@ def tls_ports(entry):
     return [443, port] if manages_https(entry) else [port]
 
 
-def target_signature(entry):
-    fields = {key: entry.get(key) for key in ('host', 'domains', 'gateway', 'vpn_port', 'manage_https', 'certificate', 'fullchain', 'private_key')}
-    if entry.get('adapter') == 'comware-sslvpn-v1':
-        fields.update({key: entry.get(key) for key in ('adapter', 'adapter_reviewed', 'username', 'password', 'host_key', 'acme_config')})
-    return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-
-
 def validate_target(target, entry):
     require(isinstance(target, str) and TARGET_ID.fullmatch(target) and target != 'all', 'Invalid deployment target id')
     require(isinstance(entry, dict), 'Invalid deployment target configuration')
-    if 'gateway' not in entry:
+    if 'adapter' not in entry:
+        require(entry.get('ssh_port', 22) == 22, 'Legacy targets must use SSH port 22')
+    if 'adapter' not in entry and 'gateway' not in entry:
         require(target in ALLOWED and entry['host'] == ALLOWED[target][0] and entry['domains'] == ALLOWED[target][1], 'Unexpected legacy deployment target/domains')
         return
     if 'adapter' not in entry:
@@ -195,42 +191,10 @@ def validate_target(target, entry):
 
     # A constrained adapter profile, not an arbitrary H3C command editor.
     # New targets remain opt-in and require explicit acceptance before contact.
-    require(entry.get('adapter') == 'comware-sslvpn-v1', 'Unsupported H3C adapter')
-    require(entry.get('adapter_reviewed') is True,
-            'The Comware adapter has not been reviewed for this target')
-    host = entry.get('host')
-    require(isinstance(host, str) and 1 <= len(host) <= 253, 'Invalid router host')
     try:
-        address = ipaddress.ip_address(host)
-        require(not (address.is_unspecified or address.is_multicast), 'Invalid router address')
-    except ValueError:
-        require(bool(DOMAIN.fullmatch(host.lower())), 'Router host must be an IP address or DNS name')
-    require(isinstance(entry.get('username'), str) and re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', entry['username']), 'Invalid SSH username')
-    require(isinstance(entry.get('password'), str) and 1 <= len(entry['password']) <= 256 and not entry['password'].startswith('REPLACE_') and '\n' not in entry['password'] and '\r' not in entry['password'], 'Router password is not configured')
-    pin = entry.get('host_key')
-    require(isinstance(pin, dict) and pin.get('type') in ('ssh-rsa', 'ssh-ed25519', 'ecdsa-sha2-nistp256'), 'Unsupported pinned SSH host-key type')
-    require(isinstance(pin.get('base64'),str) and not pin['base64'].startswith('REPLACE_'),'A verified SSH host-key pin is required')
-    try:
-        pinned_key = base64.b64decode(pin.get('base64', ''), validate=True)
-    except (ValueError, TypeError):
-        pinned_key = b''
-    require(16 <= len(pinned_key) <= 4096, 'A verified SSH host-key pin is required')
-    domains = entry.get('domains')
-    require(isinstance(domains, list) and 1 <= len(domains) <= 8 and
-            all(isinstance(x, str) and DOMAIN.fullmatch(x) for x in domains) and len(set(domains)) == len(domains),
-            'One to eight unique, lowercase DNS domains are required')
-    require(isinstance(entry.get('gateway'), str) and SAFE.fullmatch(entry['gateway']), 'Invalid SSL-VPN gateway name')
-    port = entry.get('vpn_port')
-    require(type(port) is int and 1 <= port <= 65535, 'Invalid SSL-VPN port')
-    require(type(entry.get('manage_https')) is bool, 'manage_https must be explicitly true or false')
-    for key in ('certificate', 'fullchain', 'private_key'):
-        value = entry.get(key)
-        require(isinstance(value, str) and value.startswith('/etc/ssl/acme/') and '..' not in Path(value).parts and '\n' not in value,
-                'Certificate paths must remain under /etc/ssl/acme')
-    acme_config = entry.get('acme_config')
-    if acme_config is not None:
-        require(isinstance(acme_config, str) and acme_config.startswith('/etc/acme/') and '..' not in Path(acme_config).parts and '\n' not in acme_config,
-                'ACME configuration path must remain under /etc/acme')
+        validate_profile(entry, require_review=True)
+    except ValueError as exc:
+        raise GuardError(str(exc)) from None
 
 
 def bindings(config, entry=None):
@@ -287,12 +251,17 @@ class RouterCLI:
         key_types = {'ssh-rsa':paramiko.RSAKey,'ssh-ed25519':paramiko.Ed25519Key,'ecdsa-sha2-nistp256':paramiko.ECDSAKey}
         pin = entry['host_key']
         key = key_types[pin['type']](data=base64.b64decode(pin['base64'],validate=True))
-        self.client.get_host_keys().add(entry['host'],pin['type'],key)
+        host, port, host_key_name = ssh_endpoint(entry)
+        self.client.get_host_keys().add(host_key_name,pin['type'],key)
         self.client.set_missing_host_key_policy(paramiko.RejectPolicy())
-        self.client.connect(entry['host'],username=entry['username'],password=entry['password'],allow_agent=False,look_for_keys=False,timeout=10,auth_timeout=15)
-        self.ch = self.client.invoke_shell(term='vt100',width=220,height=100)
-        self.receive()
-        self.run('screen-length disable')
+        try:
+            self.client.connect(host,port=port,username=entry['username'],password=entry['password'],allow_agent=False,look_for_keys=False,timeout=10,auth_timeout=15)
+            self.ch = self.client.invoke_shell(term='vt100',width=220,height=100)
+            self.receive()
+            self.run('screen-length disable')
+        except Exception:
+            self.client.close()
+            raise
 
     def close(self):
         self.client.close()
@@ -450,6 +419,33 @@ def verify_live(entry,bundle,ca_file):
     for port in tls_ports(entry):
         for name in entry['domains']:
             require(tls_fingerprint(entry['host'],port,name,ca_file)==bundle['sha256'],'Live TLS certificate differs from the desired certificate')
+
+
+def audit_target(router, entry, bundle, ca_file, cli_factory=None):
+    """Check the current listeners with full TLS verification, without changing them."""
+    live_matches = True
+    for port in tls_ports(entry):
+        for name in entry['domains']:
+            live = tls_fingerprint(entry['host'], port, name, ca_file)
+            live_matches &= live == bundle['sha256']
+    cli = (cli_factory or RouterCLI)(entry)
+    try:
+        current = config_body(cli.run('display current-configuration'))
+        require(current == config_body(cli.run('display saved-configuration')), 'Running and saved configuration differ')
+        bindings(current, entry)
+        require('Operation state: Up' in cli.run('display sslvpn gateway name ' + target_gateway(entry)), 'VPN gateway is not up')
+        ca_status = []
+        for domain in re.findall(r'(?m)^pki domain (\S+)$', current):
+            for issuer in cli.export_certificates(domain, 'ca'):
+                ca_status.append({'domain': domain, 'subject': issuer.subject.rfc4514_string(),
+                                  'expires': issuer.not_valid_after_utc.isoformat(),
+                                  'days_remaining': (issuer.not_valid_after_utc - dt.datetime.now(dt.timezone.utc)).days})
+    finally:
+        cli.close()
+    return {'router': router, 'state': 'audit-ok', 'sha256': bundle['sha256'], 'tls_ports': tls_ports(entry),
+            'gateway': target_gateway(entry), 'domains': entry['domains'], 'running_equals_saved': True,
+            'live_matches_certificate': live_matches, 'save_commands': 0, 'ca_certificates': ca_status,
+            'ca_warnings': [item for item in ca_status if item['days_remaining'] <= 45]}
 
 
 def named_block(config, kind, name):
@@ -727,18 +723,7 @@ def main():
                 validate_target(router,entry)
                 bundle=validate_bundle(entry,settings['ca_bundle'],settings.get('openssl','openssl'))
                 if args.audit:
-                    verify_live(entry,bundle,settings['ca_bundle'])
-                    cli=RouterCLI(entry)
-                    try:
-                        current=config_body(cli.run('display current-configuration'))
-                        require(current==config_body(cli.run('display saved-configuration')),'Running and saved configuration differ')
-                        require('Operation state: Up' in cli.run('display sslvpn gateway name '+target_gateway(entry)),'VPN gateway is not up')
-                        ca_status=[]
-                        for domain in re.findall(r'(?m)^pki domain (\S+)$',current):
-                            for issuer in cli.export_certificates(domain,'ca'):
-                                ca_status.append({'domain':domain,'subject':issuer.subject.rfc4514_string(),'expires':issuer.not_valid_after_utc.isoformat(),'days_remaining':(issuer.not_valid_after_utc-dt.datetime.now(dt.timezone.utc)).days})
-                    finally:cli.close()
-                    result={'router':router,'state':'audit-ok','sha256':bundle['sha256'],'tls_ports':tls_ports(entry),'gateway':target_gateway(entry),'domains':entry['domains'],'running_equals_saved':True,'save_commands':0,'ca_certificates':ca_status,'ca_warnings':[c for c in ca_status if c['days_remaining']<=45]}
+                    result=audit_target(router,entry,bundle,settings['ca_bundle'])
                 elif args.apply:
                     result=deploy(router,entry,bundle,settings)
                     if result.get('cleanup_pending') or result.get('requires_review'):failures.append(router)

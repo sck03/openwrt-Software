@@ -26,7 +26,7 @@ class IsolationTests(unittest.TestCase):
    log=runtime/'acme/r1/last.log';log.parent.mkdir(parents=True);log.write_text('Authorization: SECRET-VALUE\nInvalid client credentials')
    with patch.object(m,'CONFIG',config),patch.object(m,'RUNTIME',runtime),patch.dict(os.environ,{'ACTION':'renew-failed','main_domain':'vpn1.example'}):
     self.assertEqual(m.acme_event()['recorded'],['r1'])
-   result=json.loads((state/'r1/acme.json').read_text())
+   result=json.loads((state/'r1/acme.json').read_text(encoding='utf-8'))
    self.assertFalse(result['success']);self.assertIn('授权失败',result['reason'])
    self.assertNotIn('SECRET',json.dumps(result));self.assertFalse((state/'r1d').exists())
  def test_success_and_unknown_events(self):
